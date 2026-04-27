@@ -32,6 +32,9 @@ Load downloaded GRIB; render a chosen variable on the map; import a GPX route or
 - **Two green vertical dotted lines mark the passage start and end** (departure time → ETA), highlighting the decision-relevant window inside the broader forecast. Times shown as labels at the top of each line (e.g. `14:05` and `08:59` over the line tops).
 - **Vertical playhead** as a separate green dotted line (lighter shade or different style than the passage bounds); draggable to scrub the time axis. Header readouts (Wind, Gust, Pressure, Temperature) update to the playhead's timestamp. X axis shows date labels every day plus minor gridlines per timestep.
 
+**Wind angle as a standalone line chart.**
+The user can select wind angle (true or apparent) as its own variable, independent of the wind-strength panel. When selected on its own (or alongside other line variables but not wind speed), it renders as a time-series line with degrees on the Y axis (0–360°, or use a polar wrap so 359° → 1° doesn't pen-up across the chart). The same True ↔ Apparent toggle that drives the arrows above the wind-strength panel also drives this line chart. Both representations (arrows-above-speed-chart and standalone-angle-line-chart) are independently togglable; a user can show neither, either, or both.
+
 ### Phase 3 — Polars + routing analysis
 Ingest CSV polars (combined + per-sail). Compute and plot:
 - Apparent wind angle along a slid route position
