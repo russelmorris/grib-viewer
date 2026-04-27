@@ -36,6 +36,15 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([400, 880])
         self.setCentralWidget(splitter)
+        self._build_menu()
+
+    def _build_menu(self) -> None:
+        from .credentials_dialog import CredentialsDialog
+
+        menubar = self.menuBar()
+        settings = menubar.addMenu("Settings")
+        creds = settings.addAction("CMEMS Credentials…")
+        creds.triggered.connect(lambda: CredentialsDialog().exec())
 
     def _begin_download(self) -> None:
         bbox = self.source_panel.selected_bbox()
