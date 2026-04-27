@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 import numpy as np
 import xarray as xr
@@ -169,3 +169,32 @@ def _from_waypoint_with_bsp(
 def _fraction(t0: datetime, t1: datetime, t: datetime) -> float:
     span = (t1 - t0).total_seconds()
     return ((t - t0).total_seconds() / span) if span > 0 else 0.0
+
+
+def list_grib_times(grib: GribFile) -> list[datetime]:
+    """Return the list of valid_time / time values present in the GRIB.
+
+    Used by the viewer tab to build a time-series X-axis matching the
+    file's actual data instead of `GribFile.run + step_h` (which may
+    differ by hours when `GribFile.run` is parsed from the PredictWind
+    filename — see T6 review).
+    """
+    ds = xr.open_dataset(
+        grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""}
+    )
+    try:
+        if "valid_time" in ds.coords:
+            raw = ds["valid_time"].values
+        elif "time" in ds.coords:
+            raw = ds["time"].values
+        else:
+            return []
+        raw_arr = np.atleast_1d(raw)
+        return [
+            datetime.fromtimestamp(
+                np.datetime64(t, "s").astype("int64"), tz=UTC
+            )
+            for t in raw_arr
+        ]
+    finally:
+        ds.close()

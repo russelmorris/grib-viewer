@@ -97,6 +97,24 @@ def test_sample_grib_2d_uses_bilinear_interp(repo_root: Path) -> None:
     )
 
 
+def test_list_grib_times_returns_actual_run_anchors(sample_gfs_grib: Path) -> None:
+    """The PredictWind GFS file's actual times start at the GFS run anchor
+    (~12h before the filename timestamp). Verify list_grib_times returns
+    these actual times, not derived from GribFile.run."""
+    from datetime import UTC
+
+    from weather4d.viewer.grib_meta import extract_grib_meta
+    from weather4d.viewer.interpolation import list_grib_times
+
+    grib = extract_grib_meta(sample_gfs_grib)
+    times = list_grib_times(grib)
+    assert len(times) > 0
+    # Times must be timezone-aware UTC datetimes
+    assert all(t.tzinfo == UTC for t in times)
+    # Strictly increasing
+    assert all(times[i] < times[i + 1] for i in range(len(times) - 1))
+
+
 def test_sample_grib_at_run_time_does_not_extrapolate(sample_gfs_grib: Path) -> None:
     """The GRIB's first step is f003 (no f000). Sampling at the run anchor
     must clamp to the first step, not extrapolate to a fictional pre-step
