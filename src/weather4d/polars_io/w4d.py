@@ -108,3 +108,21 @@ def _axis_label(prefix: str, v: float) -> str:
 
 def _int_if_whole(v: float) -> float | int:
     return int(v) if v.is_integer() else v
+
+
+def convert_w4d_file(src: Path, dst_dir: Path) -> None:
+    """Read a .w4d, write per-sail + combined + winner CSVs into dst_dir."""
+    from .combine import combine_sails
+
+    sails = parse_w4d(src)
+    for label, polar in sails.items():
+        write_polar_csv(dst_dir / f"main+{label}.csv", polar)
+    combined, winner = combine_sails(sails)
+    write_polar_csv(dst_dir / "combined.csv", combined)
+    write_winner_csv(dst_dir / "sail_winner.csv", combined.twa_axis, combined.tws_axis, winner)
+
+
+if __name__ == "__main__":
+    from .__main__ import main as _cli
+
+    raise SystemExit(_cli())
