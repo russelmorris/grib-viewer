@@ -26,18 +26,14 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture()
-def no_worker(monkeypatch: pytest.MonkeyPatch):
-    """Replace the background worker with a no-op so tests don't crash the
-    process via cfgrib/matplotlib in a non-main thread (segfault risk on Windows
-    with offscreen Qt)."""
+def stub_heavy_refresh(monkeypatch: pytest.MonkeyPatch):
+    """Stub the synchronous chart payload + map overlay builders so the
+    selection-change test doesn't actually open GRIBs or render PNGs.
+    The instrument strip path (the assertion) doesn't depend on either."""
     import weather4d.ui.viewer.viewer_tab as vt_mod
 
-    class _NullWorker(vt_mod._RefreshWorker):
-        def start(self) -> None:  # noqa: D401
-            # Emit nothing — tests that need the worker result handle it manually.
-            pass
-
-    monkeypatch.setattr(vt_mod, "_RefreshWorker", _NullWorker)
+    monkeypatch.setattr(vt_mod, "_build_chart_payload", lambda w, r: {})
+    monkeypatch.setattr(vt_mod, "_build_map_overlays", lambda w, td: [])
     yield
 
 
@@ -59,7 +55,7 @@ def test_tab_loads_predictwind_sample(qt_app, predictwind_dir: Path) -> None:
 
 
 def test_tab_selecting_full_set_renders_instruments(
-    qt_app, predictwind_dir: Path, no_worker: None
+    qt_app, predictwind_dir: Path, stub_heavy_refresh: None
 ) -> None:
     tab = ViewerTab()
     tab.library_panel.add_folder(predictwind_dir)
