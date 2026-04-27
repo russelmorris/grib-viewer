@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import urllib.parse
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 
+from ._nomads import walk_back_for_run
 from .base import BBox, FileSpec, GribSource, RunTime, Variable, fmt_coord
 
 _FILTER_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl"
@@ -53,21 +54,8 @@ class NoaaGfs(GribSource):
     valid_run_hours = (0, 6, 12, 18)
 
     def latest_run(self) -> RunTime:
-        """Probe NOMADS for the most recent run with f000 published.
-
-        Walks back up to 8×6h = 48h, with a 15s HEAD per probe — worst-case
-        latency under total network failure is ~120s. The GUI (T13/T16) must
-        invoke this from a worker thread, never on the event loop.
-        """
-        candidate = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-        # Snap back to the nearest valid run hour at-or-before now.
-        while candidate.hour not in self.valid_run_hours:
-            candidate -= timedelta(hours=1)
-        for _ in range(8):  # check up to 48h back
-            if self._run_has_f000(candidate):
-                return RunTime(candidate.year, candidate.month, candidate.day, candidate.hour)
-            candidate -= timedelta(hours=6)
-        raise RuntimeError("No GFS run with f000 found in the last 48h")
+        """Most recent GFS run with f000 published. Worst-case ~120s on net failure."""
+        return walk_back_for_run(self.valid_run_hours, self._run_has_f000)
 
     def _run_has_f000(self, dt: datetime) -> bool:
         params = {

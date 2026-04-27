@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import urllib.parse
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 
+from ._nomads import walk_back_for_run
 from .base import BBox, FileSpec, GribSource, RunTime, Variable, fmt_coord
 
 _FILTER_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfswave.pl"
@@ -27,26 +28,18 @@ class NoaaGfsWave(GribSource):
     valid_run_hours = (0, 6, 12, 18)
 
     def latest_run(self) -> RunTime:
-        """Probe NOMADS for the most recent GFS-Wave run with f000 published.
+        """Most recent GFS-Wave run with f000 published. Worst-case ~120s on net failure."""
+        return walk_back_for_run(self.valid_run_hours, self._run_has_f000)
 
-        Walks back up to 48h. Worst-case ~120s under network failure — invoke
-        from a worker thread, never the GUI event loop.
-        """
-        candidate = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-        while candidate.hour not in self.valid_run_hours:
-            candidate -= timedelta(hours=1)
-        for _ in range(8):
-            params = {
-                "file": f"gfswave.t{candidate.hour:02d}z.global.0p25.f000.grib2",
-                "dir": f"/gfs.{candidate.strftime('%Y%m%d')}/{candidate.hour:02d}/wave/gridded",
-            }
-            try:
-                if httpx.head(_FILTER_URL, params=params, timeout=15.0).status_code == 200:
-                    return RunTime(candidate.year, candidate.month, candidate.day, candidate.hour)
-            except httpx.HTTPError:
-                pass
-            candidate -= timedelta(hours=6)
-        raise RuntimeError("No GFS-Wave run with f000 found in the last 48h")
+    def _run_has_f000(self, dt: datetime) -> bool:
+        params = {
+            "file": f"gfswave.t{dt.hour:02d}z.global.0p25.f000.grib2",
+            "dir": f"/gfs.{dt.strftime('%Y%m%d')}/{dt.hour:02d}/wave/gridded",
+        }
+        try:
+            return httpx.head(_FILTER_URL, params=params, timeout=15.0).status_code == 200
+        except httpx.HTTPError:
+            return False
 
     def list_files(
         self,
