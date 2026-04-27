@@ -61,6 +61,12 @@ class EcmwfOpenData(GribSource):
 
         files: list[FileSpec] = []
         for step in steps_h:
+            # NOTE: _get_urls is the only way to obtain URLs without triggering
+            # a download in ecmwf-opendata 0.3.x — there is no public URL-only
+            # method. The client auto-corrects stream="oper" to "scda" for 06Z
+            # and 18Z runs on dates before the IFS-50R1 cutover (2026-05-12).
+            # Pin a tight version range in pyproject.toml and revisit if a
+            # public alternative ships in a future release.
             result = self._client._get_urls(
                 request=None,
                 use_index=False,
@@ -91,29 +97,42 @@ class EcmwfOpenData(GribSource):
 
 
 def postslice_to_netcdf(grib_path: Path, bbox: BBox) -> Path:
-    """Open a downloaded ECMWF GRIB, slice to bbox, write NetCDF beside, delete GRIB.
+    """Open a downloaded ECMWF GRIB, slice to bbox, write NetCDF, delete GRIB.
 
     Returns the NetCDF path. ECMWF stores latitudes North->South, so the lat
     slice goes from `north` to `south` (descending). Longitude convention can
-    be 0-360 or -180-180 depending on dataset; this function detects and
-    normalises.
+    be 0-360 or -180-180 depending on dataset; detected and normalised.
+
+    The write is atomic via a tmp file + rename so a partial NetCDF can never
+    appear at the final path (e.g. on disk-full or process kill mid-write).
+    The dataset handle is closed before unlinking the GRIB — Windows will
+    raise PermissionError otherwise. cfgrib's `.{hash}.idx` sidecars are
+    cleaned up via glob since the hash isn't predictable.
     """
     ds = xr.open_dataset(grib_path, engine="cfgrib")
-    lons = ds["longitude"]
-    if float(lons.min()) >= 0 and bbox.west < 0:
-        west = bbox.west + 360
-        east = bbox.east + 360
-    else:
-        west, east = bbox.west, bbox.east
-    sliced = ds.sel(
-        latitude=slice(bbox.north, bbox.south),  # ECMWF is N->S
-        longitude=slice(west, east),
-    )
+    try:
+        lons = ds["longitude"]
+        if float(lons.min()) >= 0 and bbox.west < 0:
+            west = bbox.west + 360
+            east = bbox.east + 360
+        else:
+            west, east = bbox.west, bbox.east
+        sliced = ds.sel(
+            latitude=slice(bbox.north, bbox.south),  # ECMWF is N->S
+            longitude=slice(west, east),
+        )
+        sliced.load()  # materialise into memory so ds can be closed safely
+    finally:
+        ds.close()
+
     nc_path = grib_path.with_suffix(".nc")
-    sliced.to_netcdf(nc_path)
+    tmp_path = nc_path.with_suffix(".nc.partial")
+    sliced.to_netcdf(tmp_path)
+    tmp_path.replace(nc_path)  # atomic on the same filesystem
+
     grib_path.unlink()
-    # cfgrib leaves an .idx sidecar; remove if present
-    idx = grib_path.with_suffix(grib_path.suffix + ".idx")
-    if idx.exists():
+    # cfgrib's index sidecar pattern is `{path}.{8-char-hash}.idx` — hash is
+    # data-dependent so we glob rather than predict it.
+    for idx in grib_path.parent.glob(grib_path.name + ".*.idx"):
         idx.unlink()
     return nc_path
