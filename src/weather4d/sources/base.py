@@ -50,11 +50,21 @@ class BBox:
         return f"N{_fmt(self.north)}_S{_fmt(self.south)}_E{_fmt(self.east)}_W{_fmt(self.west)}"
 
 
-def _fmt(v: float) -> str:
+def fmt_coord(v: float) -> str:
+    """Format a lat/lon for URLs and folder names.
+
+    Quantizes to _BBOX_DP decimal places so two semantically-equal bboxes
+    (e.g. one drawn in Leaflet with float-noise) collapse to the same string.
+    Whole numbers render without a decimal point.
+    """
     rounded = round(v, _BBOX_DP)
     if float(rounded).is_integer():
         return str(int(rounded))
     return f"{rounded:.{_BBOX_DP}f}".rstrip("0").rstrip(".")
+
+
+# Back-compat alias — internal callers were using _fmt before T6 review.
+_fmt = fmt_coord
 
 
 @dataclass(frozen=True)
@@ -86,7 +96,7 @@ class FileSpec:
     """Single download unit."""
 
     url: str
-    variable: Variable
+    variable: Variable  # primary variable; for bundled files see `variables` field below
     step_h: int
     target: Path
     headers: dict[str, str] | None = None
@@ -98,6 +108,10 @@ class FileSpec:
     # of httpx (CMEMS does not expose direct URLs). T10 will replace `dict`
     # with a TypedDict once the request shape stabilises.
     cmems_request: dict | None = None
+    # Populated when one downloaded file contains multiple variables (e.g.
+    # NOMADS g2sub bundles UGRD+VGRD+GUST in one GRIB). Defaults to None;
+    # the manifest writer falls back to (variable,) when None.
+    variables: tuple[Variable, ...] | None = None
 
 
 class GribSource(ABC):

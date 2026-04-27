@@ -25,6 +25,18 @@ def test_valid_steps_rejects_1h_past_120() -> None:
         valid_steps_for_horizon(horizon_h=130, interval_h=1)
 
 
+def test_valid_steps_rejects_6h_past_120() -> None:
+    with pytest.raises(ValueError, match="6h cadence"):
+        valid_steps_for_horizon(horizon_h=130, interval_h=6)
+
+
+def test_valid_steps_3h_to_max_horizon() -> None:
+    steps = valid_steps_for_horizon(horizon_h=384, interval_h=3)
+    assert steps[0] == 0
+    assert steps[-1] == 384
+    assert all((b - a) == 3 for a, b in zip(steps[:-1], steps[1:], strict=True))
+
+
 def test_list_files_builds_g2sub_urls(tmp_path: Path) -> None:
     src = NoaaGfs()
     bb = BBox(north=-10.0, south=-25.0, east=165.0, west=145.0)
@@ -44,7 +56,45 @@ def test_list_files_builds_g2sub_urls(tmp_path: Path) -> None:
     assert "var_UGRD=on" in f0.url and "var_VGRD=on" in f0.url and "var_GUST=on" in f0.url
     assert "leftlon=145" in f0.url and "rightlon=165" in f0.url
     assert "toplat=-10" in f0.url and "bottomlat=-25" in f0.url
-    assert f0.target.name == "wind10m_u+wind10m_v+gust10m_f000.grib2"
+    # Variables sorted alphabetically in label so caller-order doesn't change filename.
+    assert f0.target.name == "gust10m+wind10m_u+wind10m_v_f000.grib2"
+    assert f0.variables == (Variable.GUST10M, Variable.WIND10M_U, Variable.WIND10M_V)
+    assert f0.variable == Variable.GUST10M  # primary = first sorted
+
+
+def test_list_files_filename_independent_of_caller_order(tmp_path: Path) -> None:
+    """Two callers requesting the same vars in different orders get the same files."""
+    src = NoaaGfs()
+    bb = BBox(north=-10.0, south=-25.0, east=165.0, west=145.0)
+    run = RunTime(2026, 4, 27, 12)
+    forward = src.list_files(
+        bbox=bb, run=run, steps_h=[0],
+        variables=[Variable.WIND10M_U, Variable.WIND10M_V, Variable.GUST10M],
+        out_dir=tmp_path,
+    )
+    reverse = src.list_files(
+        bbox=bb, run=run, steps_h=[0],
+        variables=[Variable.GUST10M, Variable.WIND10M_V, Variable.WIND10M_U],
+        out_dir=tmp_path,
+    )
+    assert forward[0].target.name == reverse[0].target.name
+
+
+def test_list_files_uses_quantized_coords(tmp_path: Path) -> None:
+    """Sub-4dp float noise must not produce different URLs/folders for same bbox."""
+    src = NoaaGfs()
+    a = src.list_files(
+        bbox=BBox(north=-10.0, south=-25.00000000001, east=165.0, west=145.0),
+        run=RunTime(2026, 4, 27, 12), steps_h=[0],
+        variables=[Variable.WIND10M_U], out_dir=tmp_path,
+    )
+    b = src.list_files(
+        bbox=BBox(north=-10.0, south=-25.0, east=165.0, west=145.0),
+        run=RunTime(2026, 4, 27, 12), steps_h=[0],
+        variables=[Variable.WIND10M_U], out_dir=tmp_path,
+    )
+    assert a[0].url == b[0].url
+    assert a[0].target == b[0].target
 
 
 def test_unsupported_var_raises(tmp_path: Path) -> None:
