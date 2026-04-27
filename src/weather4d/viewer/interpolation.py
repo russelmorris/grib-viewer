@@ -1,0 +1,152 @@
+"""Time + space interpolation of GRIB data and GPX routes."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import numpy as np
+import xarray as xr
+
+from .types import GribFile, InterpolatedWaypoint, RouteFile, Waypoint
+from .wind_math import bsp_from_leg
+
+
+def sample_grib(
+    grib: GribFile, *, lat: float, lon: float, t: datetime
+) -> dict[str, float]:
+    """Open `grib` with cfgrib and interpolate at (t, lat, lon).
+
+    Returns a dict of {shortName: float} for each scalar variable in the file.
+    Handles 0-360 vs -180..180 longitude conventions automatically: the file's
+    encoding is detected from its longitude coord, and `lon` is normalised
+    to match before interpolation.
+
+    Trilinear interpolation is performed manually to avoid a scipy dependency.
+    """
+    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    try:
+        # Normalise longitude to match the file's encoding.
+        lon_arr = ds["longitude"].values.astype("float64")
+        lon_use = lon
+        if lon_arr.min() >= 0 and lon < 0:
+            lon_use = lon + 360.0
+
+        # Build the time axis: cfgrib stores dims as (step, lat, lon).
+        # `time` is the model-run scalar; `step` is the forecast offset.
+        base_np = ds["time"].values  # numpy datetime64
+        base_s = int(np.datetime64(base_np, "s").astype("int64"))
+        t_s = int(t.timestamp())
+        step_target_ns = (t_s - base_s) * 10**9
+
+        step_arr = ds["step"].values.astype("int64")  # ns timedeltas
+        lat_arr = ds["latitude"].values.astype("float64")
+
+        out: dict[str, float] = {}
+        for name in ds.data_vars:
+            arr = ds[name].values  # shape: (step, lat, lon) typically
+            if arr.ndim != 3:
+                # scalar or 2-D field — skip or sel nearest
+                out[name] = float(arr.flat[0])
+                continue
+            value = _trilinear(arr, step_arr, lat_arr, lon_arr,
+                               step_target_ns, lat, lon_use)
+            out[name] = value
+    finally:
+        ds.close()
+    return out
+
+
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + t * (b - a)
+
+
+def _bracket(arr: np.ndarray, val: float) -> tuple[int, int, float]:
+    """Return (idx_lo, idx_hi, fraction) for linear interpolation in a
+    sorted 1-D array. Clamps to the array's valid range."""
+    idx = int(np.searchsorted(arr, val))
+    idx = max(1, min(idx, len(arr) - 1))
+    lo, hi = idx - 1, idx
+    denom = float(arr[hi]) - float(arr[lo])
+    frac = (val - float(arr[lo])) / denom if denom != 0.0 else 0.0
+    return lo, hi, frac
+
+
+def _trilinear(
+    arr: np.ndarray,
+    step_arr: np.ndarray,
+    lat_arr: np.ndarray,
+    lon_arr: np.ndarray,
+    step_val: float,
+    lat_val: float,
+    lon_val: float,
+) -> float:
+    """Trilinear interpolation over a (step, lat, lon) array."""
+    si0, si1, sf = _bracket(step_arr, step_val)
+    lai0, lai1, laf = _bracket(lat_arr, lat_val)
+    loi0, loi1, lof = _bracket(lon_arr, lon_val)
+
+    def v(si: int, lai: int, loi: int) -> float:
+        return float(arr[si, lai, loi])
+
+    # Interpolate along longitude first, then latitude, then step.
+    v_s0 = _lerp(
+        _lerp(v(si0, lai0, loi0), v(si0, lai0, loi1), lof),
+        _lerp(v(si0, lai1, loi0), v(si0, lai1, loi1), lof),
+        laf,
+    )
+    v_s1 = _lerp(
+        _lerp(v(si1, lai0, loi0), v(si1, lai0, loi1), lof),
+        _lerp(v(si1, lai1, loi0), v(si1, lai1, loi1), lof),
+        laf,
+    )
+    return _lerp(v_s0, v_s1, sf)
+
+
+def interpolate_route(route: RouteFile, t: datetime) -> InterpolatedWaypoint:
+    """Linearly interpolate position + COG along the route at time `t`.
+
+    Outside [departure, eta], returns the nearest endpoint clamped (with the
+    leg's BSP from the adjacent leg). BSP is the mean speed across the leg
+    containing `t` — not interpolated, since it's a leg-level quantity.
+    """
+    wps = route.waypoints
+    if t <= wps[0].time:
+        return _from_waypoint_with_bsp(wps[0], wps[0], wps[1])
+    if t >= wps[-1].time:
+        return _from_waypoint_with_bsp(wps[-1], wps[-2], wps[-1])
+
+    for i in range(len(wps) - 1):
+        a, b = wps[i], wps[i + 1]
+        if a.time <= t <= b.time:
+            frac = _fraction(a.time, b.time, t)
+            lat = a.lat + frac * (b.lat - a.lat)
+            lon = a.lon + frac * (b.lon - a.lon)
+            cog = a.cog_deg  # COG is leg-constant
+            twd = a.twd_deg + frac * (b.twd_deg - a.twd_deg)
+            bsp = bsp_from_leg(
+                lat1=a.lat, lon1=a.lon, lat2=b.lat, lon2=b.lon,
+                t1=a.time, t2=b.time,
+            )
+            return InterpolatedWaypoint(
+                lat=lat, lon=lon, time=t, cog_deg=cog, twd_deg=twd, bsp_kt=bsp,
+            )
+    raise RuntimeError("interpolate_route: failed to bracket time")
+
+
+def _from_waypoint_with_bsp(
+    wp: Waypoint, leg_a: Waypoint, leg_b: Waypoint
+) -> InterpolatedWaypoint:
+    """Build an InterpolatedWaypoint at `wp`'s coords with BSP from a given leg."""
+    bsp = bsp_from_leg(
+        lat1=leg_a.lat, lon1=leg_a.lon, lat2=leg_b.lat, lon2=leg_b.lon,
+        t1=leg_a.time, t2=leg_b.time,
+    )
+    return InterpolatedWaypoint(
+        lat=wp.lat, lon=wp.lon, time=wp.time,
+        cog_deg=wp.cog_deg, twd_deg=wp.twd_deg, bsp_kt=bsp,
+    )
+
+
+def _fraction(t0: datetime, t1: datetime, t: datetime) -> float:
+    span = (t1 - t0).total_seconds()
+    return ((t - t0).total_seconds() / span) if span > 0 else 0.0
