@@ -41,3 +41,72 @@ def test_filespec_target_path(tmp_path: Path) -> None:
 def test_gribsource_is_abstract() -> None:
     with pytest.raises(TypeError):
         GribSource()  # type: ignore[abstract]
+
+
+def test_bbox_folder_name_quantizes_floats() -> None:
+    # A Leaflet draw rectangle commonly produces irrational-looking floats.
+    # Two semantically identical bboxes must yield the same folder name.
+    a = BBox(north=51.5074, south=51.0001, east=0.1278, west=-0.5)
+    b = BBox(north=51.50740000000001, south=51.0001, east=0.12780000000000001, west=-0.5)
+    assert a.folder_name() == b.folder_name() == "N51.5074_S51.0001_E0.1278_W-0.5"
+
+
+def test_runtime_validates_at_construction() -> None:
+    with pytest.raises(ValueError):
+        RunTime(year=2026, month=13, day=1, hour=0)
+    with pytest.raises(ValueError):
+        RunTime(year=2026, month=4, day=27, hour=24)
+
+
+def test_subclass_missing_attrs_raises_at_class_definition() -> None:
+    with pytest.raises(TypeError, match="must define class attrs"):
+
+        class BadSource(GribSource):  # missing all the required class attrs
+            def latest_run(self) -> RunTime:
+                return RunTime(2026, 4, 27, 0)
+
+            def list_files(
+                self, bbox, run, steps_h, variables, out_dir
+            ) -> list[FileSpec]:
+                return []
+
+
+def test_subclass_with_all_attrs_can_be_defined() -> None:
+    # Sanity check: a fully-specified subclass can be defined and instantiated.
+    class GoodSource(GribSource):
+        name = "good"
+        supported_variables = frozenset({Variable.WIND10M_U})
+        max_horizon_h = 24
+        valid_step_intervals_h = (3,)
+        valid_run_hours = (0, 12)
+
+        def latest_run(self) -> RunTime:
+            return RunTime(2026, 4, 27, 0)
+
+        def list_files(
+            self,
+            bbox: BBox,
+            run: RunTime,
+            steps_h: list[int],
+            variables: list[Variable],
+            out_dir: Path,
+        ) -> list[FileSpec]:
+            return []
+
+    src = GoodSource()
+    assert src.name == "good"
+    assert src.list_files(
+        bbox=BBox(10.0, -10.0, 20.0, -20.0),
+        run=RunTime(2026, 4, 27, 0),
+        steps_h=[0],
+        variables=[Variable.WIND10M_U],
+        out_dir=Path("/tmp"),
+    ) == []
+
+
+def test_variables_are_lowercase() -> None:
+    # Lowercase across the board avoids case-sensitivity surprises in
+    # filenames on case-sensitive filesystems (Linux/CI).
+    assert Variable.HS.value == "hs"
+    assert Variable.MWD.value == "mwd"
+    assert Variable.MWP.value == "mwp"

@@ -8,6 +8,11 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
+# Quantization for bbox folder names. 4 dp ≈ 11 m precision, exceeds every
+# source grid (GFS 0.25°, CMEMS 0.083° ≈ 9 km). Stops floating-point noise
+# from a Leaflet draw event producing two folders for the "same" bbox.
+_BBOX_DP = 4
+
 
 class Variable(StrEnum):
     WIND10M_U = "wind10m_u"
@@ -15,9 +20,9 @@ class Variable(StrEnum):
     GUST10M = "gust10m"
     PRECIP = "precip"
     CAPE = "cape"
-    HS = "Hs"
-    MWD = "MWD"
-    MWP = "MWP"
+    HS = "hs"
+    MWD = "mwd"
+    MWP = "mwp"
     U_CURRENT = "u_current"
     V_CURRENT = "v_current"
 
@@ -46,15 +51,25 @@ class BBox:
 
 
 def _fmt(v: float) -> str:
-    return str(int(v)) if float(v).is_integer() else str(v)
+    rounded = round(v, _BBOX_DP)
+    if float(rounded).is_integer():
+        return str(int(rounded))
+    return f"{rounded:.{_BBOX_DP}f}".rstrip("0").rstrip(".")
 
 
 @dataclass(frozen=True)
 class RunTime:
+    """A UTC model-run anchor (e.g. 2026-04-27 12Z)."""
+
     year: int
     month: int
     day: int
     hour: int
+
+    def __post_init__(self) -> None:
+        # Eager validation so a bad hour/day surfaces at construction, not
+        # during downstream URL building or manifest serialization.
+        datetime(self.year, self.month, self.day, self.hour, tzinfo=UTC)
 
     def to_datetime(self) -> datetime:
         return datetime(self.year, self.month, self.day, self.hour, tzinfo=UTC)
@@ -76,18 +91,45 @@ class FileSpec:
     target: Path
     headers: dict[str, str] | None = None
     params: dict[str, str] | None = None
-    post_slice_bbox: BBox | None = None  # set when source can't subset server-side
-    cmems_request: dict | None = None  # set when downloader must use copernicusmarine
+    # Set when local post-download bbox clipping is required (e.g. ECMWF
+    # full-globe download — the free endpoint has no server-side subset).
+    post_slice_bbox: BBox | None = None
+    # Set when the downloader must use the copernicusmarine client instead
+    # of httpx (CMEMS does not expose direct URLs). T10 will replace `dict`
+    # with a TypedDict once the request shape stabilises.
+    cmems_request: dict | None = None
 
 
 class GribSource(ABC):
-    """Abstract base for a GRIB provider."""
+    """Abstract base for a GRIB provider.
 
-    name: str  # e.g. "noaa_gfs"
+    Subclasses must define five class attributes (name, supported_variables,
+    max_horizon_h, valid_step_intervals_h, valid_run_hours). __init_subclass__
+    enforces this at class definition time so a missing attr fails fast
+    instead of producing AttributeError mid-download.
+    """
+
+    name: str
     supported_variables: frozenset[Variable]
     max_horizon_h: int
     valid_step_intervals_h: tuple[int, ...]
     valid_run_hours: tuple[int, ...]
+
+    _REQUIRED_ATTRS = (
+        "name",
+        "supported_variables",
+        "max_horizon_h",
+        "valid_step_intervals_h",
+        "valid_run_hours",
+    )
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        missing = [a for a in cls._REQUIRED_ATTRS if a not in cls.__dict__]
+        if missing:
+            raise TypeError(
+                f"{cls.__name__} must define class attrs: {missing}"
+            )
 
     @abstractmethod
     def latest_run(self) -> RunTime:
