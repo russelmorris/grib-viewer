@@ -16,16 +16,24 @@ SAIL_LABELS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class Polar:
-    """Boat-speed (kt) on a TWA (deg) x TWS (kt) grid."""
+    """Boat-speed (kt) on a TWA (deg) x TWS (kt) grid.
 
-    twa_axis: list[float]
-    tws_axis: list[float]
-    matrix: list[list[float]]
+    Axes and matrix are tuples so the dataclass is genuinely immutable —
+    `frozen=True` blocks attribute reassignment but does not stop in-place
+    list mutation, so storing tuples is the only way to make `Polar`
+    safe to share between consumers.
+    """
+
+    twa_axis: tuple[float, ...]
+    tws_axis: tuple[float, ...]
+    matrix: tuple[tuple[float, ...], ...]
 
     def cell(self, twa: float, tws: float) -> float:
-        i = self.twa_axis.index(twa)
-        j = self.tws_axis.index(tws)
-        return self.matrix[i][j]
+        if twa not in self.twa_axis:
+            raise KeyError(f"TWA {twa} not on axis {list(self.twa_axis)}")
+        if tws not in self.tws_axis:
+            raise KeyError(f"TWS {tws} not on axis {list(self.tws_axis)}")
+        return self.matrix[self.twa_axis.index(twa)][self.tws_axis.index(tws)]
 
 
 def parse_w4d(path: Path) -> dict[str, Polar]:
@@ -62,7 +70,11 @@ def _parse_csv_text(text: str, source: str) -> Polar:
                 f"Row {cells[0]} in {source} has {len(row)} cells, expected {len(tws_axis)}"
             )
         matrix.append(row)
-    return Polar(twa_axis=twa_axis, tws_axis=tws_axis, matrix=matrix)
+    return Polar(
+        twa_axis=tuple(twa_axis),
+        tws_axis=tuple(tws_axis),
+        matrix=tuple(tuple(row) for row in matrix),
+    )
 
 
 def write_polar_csv(path: Path, polar: Polar) -> None:
@@ -76,7 +88,10 @@ def write_polar_csv(path: Path, polar: Polar) -> None:
 
 
 def write_winner_csv(
-    path: Path, twa_axis: list[float], tws_axis: list[float], winner: list[list[str]]
+    path: Path,
+    twa_axis: tuple[float, ...] | list[float],
+    tws_axis: tuple[float, ...] | list[float],
+    winner: list[list[str]],
 ) -> None:
     """Write the sail-winner sister CSV (cells contain sail labels)."""
     path.parent.mkdir(parents=True, exist_ok=True)
