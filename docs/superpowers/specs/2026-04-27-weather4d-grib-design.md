@@ -113,16 +113,17 @@ weather4d-grib/
 |---|---|---|---|---|
 | ECMWF Open Data (HRES) | 0.25° | 00/06/12/18 Z | 144 h | `wind10m_u`, `wind10m_v`, `gust10m`, `precip`, `cape` |
 | NOAA GFS (atmospheric) | 0.25° | 00/06/12/18 Z | 384 h | `wind10m_u`, `wind10m_v`, `gust10m`, `precip`, `cape` |
-| NOAA GFS-Wave | 0.25° | 00/06/12/18 Z | 384 h | `Hs`, `MWD` (mean wave direction), `MWP` (mean wave period) |
-| NOAA RTOFS (currents) | ~0.08° | 00 Z | 192 h | `u_current`, `v_current` (surface) |
+| NOAA GFS-Wave | 0.25° | 00/06/12/18 Z | 384 h | `hs`, `mwd` (mean wave direction), `mwp` (mean wave period) |
 | Copernicus CMEMS (currents) | 1/12° | daily analysis + forecast | model-dependent | `u_current`, `v_current` (surface; depth picker deferred) |
+
+**RTOFS dropped 2026-04-27.** The original spec included NOAA RTOFS as a second currents source for users without a Copernicus account. Implementation discovered NOMADS does not expose RTOFS via the g2sub filter — RTOFS files are NetCDF-only, no server-side bbox, and each global file is 50–100 MB per timestep, making a 24h forecast a ~400–800 MB download before local slicing. CMEMS is strictly better for currents (higher resolution, server-side bbox, tiny downloads) so RTOFS was removed. Currents now require a free Copernicus Marine account.
 
 The variables checklist in the UI is dynamic — it shows only the variables the selected source carries. No silent fallback between sources.
 
 ### Source-specific download mechanics
 
 - **ECMWF Open Data:** uses `ecmwf-opendata` client. No server-side bbox subset — full grids are downloaded then sliced locally with `cfgrib`/`xarray` and the sliced file replaces the raw download. Step interval 3h up to 144h.
-- **NOAA GFS / GFS-Wave / RTOFS:** uses NOMADS `g2sub` filter URLs which subset by variable, level, and bbox server-side. Step intervals: GFS atmospheric is 1h to 120h then 3h to 384h; RTOFS is 3h to 192h.
+- **NOAA GFS / GFS-Wave:** uses NOMADS `g2sub` filter URLs which subset by variable, level, and bbox server-side. Step intervals: GFS atmospheric is 1h to 120h then 3h to 384h; 1h and 6h cadences are rejected past f120 because NOMADS doesn't publish them on those alignments.
 - **Copernicus CMEMS:** uses the `copernicusmarine` client `subset` mode with bbox + time range. Requires `CMEMS_USERNAME`/`CMEMS_PASSWORD` from `keyring`.
 
 ## UI Layout
