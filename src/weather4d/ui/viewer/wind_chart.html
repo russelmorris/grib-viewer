@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Route Wind &amp; Speed</title>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<style>
+  :root {
+    --bg: #0a1422;
+    --bg2: #0f1d33;
+    --panel: #14243d;
+    --grid: #1f3658;
+    --grid-strong: #2a4a78;
+    --text: #d6e4ff;
+    --muted: #6f88b3;
+    --tws: #4ec9ff;
+    --gust: #4ec9ff;
+    --sog: #ffd166;
+    --pres: #ff7eb6;
+    --port: #ef4444;
+    --stbd: #4ade80;
+    --shadow: 0 8px 32px rgba(0,0,0,.5);
+    --mono: ui-monospace, "SF Mono", "Menlo", "Roboto Mono", monospace;
+    --display: "Inter", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--display); }
+  body {
+    background:
+      radial-gradient(circle at 20% 0%, rgba(78, 201, 255, 0.06), transparent 50%),
+      radial-gradient(circle at 80% 100%, rgba(255, 209, 102, 0.04), transparent 50%),
+      var(--bg);
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .titlebar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px; padding: 0 4px; gap: 14px; flex-wrap: wrap;
+  }
+  .titlebar h1 {
+    margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .titlebar .right { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .titlebar .model { font-family: var(--mono); color: var(--tws); font-size: 12px; }
+
+  .seg {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--grid);
+    border-radius: 999px; padding: 2px;
+  }
+  .seg button {
+    background: transparent; border: 0; color: var(--muted);
+    padding: 4px 14px; border-radius: 999px; cursor: pointer;
+    font-family: var(--display); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; font-weight: 500;
+    transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--grid-strong); color: var(--text);
+  }
+
+  .panel {
+    background: linear-gradient(180deg, var(--panel) 0%, var(--bg2) 100%);
+    border: 1px solid var(--grid);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .readout {
+    display: grid;
+    grid-template-columns: 1.3fr 1.2fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--grid);
+    background: rgba(0,0,0,0.2);
+  }
+  .readout .cell { padding: 0 12px; border-right: 1px solid var(--grid); }
+  .readout .cell:last-child { border-right: none; }
+  .readout .cell:first-child { padding-left: 0; }
+  .readout .label {
+    font-size: 9.5px; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 4px; font-weight: 600;
+  }
+  .readout .value {
+    font-family: var(--mono); font-size: 19px; line-height: 1.05; font-weight: 500;
+    color: var(--text);
+  }
+  .readout .value .unit { font-size: 10.5px; color: var(--muted); margin-left: 3px; font-weight: 400; }
+  .readout .value .small { font-size: 13px; color: var(--muted); }
+  .readout .value .est { font-size: 9px; color: var(--muted); margin-left: 3px; font-style: italic; }
+  .readout .cell.wind .value { color: var(--tws); }
+  .readout .cell.gust .value { color: #ffa657; }
+  .readout .cell.sog .value { color: var(--sog); }
+  .readout .cell.pres .value { color: var(--pres); }
+  .readout .cell.tack-port .value { color: var(--port); }
+  .readout .cell.tack-stbd .value { color: var(--stbd); }
+  .readout .timestamp .value { font-size: 17px; }
+  .readout .timestamp .sub { font-size: 11px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+
+  .arrowbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 18px 0 18px;
+    font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .arrowbar .scale { display: flex; gap: 10px; align-items: center; font-family: var(--mono); }
+  .arrowbar .scale .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+
+  .chart-host { padding: 4px 4px 0 4px; }
+  svg { display: block; width: 100%; height: auto; user-select: none; }
+
+  .footer {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 18px; border-top: 1px solid var(--grid);
+    font-size: 12px; color: var(--muted); flex-wrap: wrap; gap: 10px;
+  }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .legend button {
+    background: transparent; border: 1px solid var(--grid); color: var(--muted);
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    font-family: var(--display); font-size: 11px; letter-spacing: 0.05em;
+    display: flex; align-items: center; gap: 6px; transition: all 0.15s;
+  }
+  .legend button:hover { border-color: var(--grid-strong); color: var(--text); }
+  .legend button.active { color: var(--text); border-color: var(--grid-strong); }
+  .legend button .swatch { width: 16px; height: 3px; border-radius: 1px; }
+  .legend button.tws .swatch { background: var(--tws); }
+  .legend button.gust .swatch {
+    background-image: linear-gradient(90deg, var(--gust) 50%, transparent 50%);
+    background-size: 4px 100%;
+    height: 2px;
+  }
+  .legend button.sog .swatch { background: var(--sog); }
+  .legend button.off { opacity: 0.4; }
+  .meta { font-family: var(--mono); display: flex; gap: 18px; }
+  .meta span { color: var(--muted); }
+  .meta strong { color: var(--text); font-weight: 500; }
+
+  .keybar {
+    padding: 12px 18px; border-top: 1px solid var(--grid);
+    display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap;
+  }
+  .keyitem {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 12px; background: rgba(0,0,0,0.18);
+    border: 1px solid var(--grid); border-radius: 8px;
+  }
+  .keysvg { width: 56px; height: 56px; flex-shrink: 0; }
+  .keytext {
+    font-size: 11px; color: var(--muted); line-height: 1.45; max-width: 230px;
+  }
+  .keytext strong { color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
+  .keylive {
+    flex: 1; min-width: 240px; padding: 6px 0;
+    font-family: var(--mono); font-size: 12px; color: var(--text);
+  }
+  .keylive em {
+    color: var(--tws); font-style: normal; font-size: 11px;
+  }
+  .keynote-est {
+    margin-top: 6px; font-family: var(--display); font-size: 10.5px;
+    color: var(--muted); font-style: italic;
+  }
+
+  .err {
+    margin: 8px 0; padding: 8px 14px; border-radius: 8px;
+    background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #fca5a5; font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="titlebar">
+    <h1>Offshore Route — Wind Profile</h1>
+    <div class="right">
+      <div class="seg" id="modeToggle" role="group" aria-label="Wind reference">
+        <button data-mode="true" class="active">True</button>
+        <button data-mode="apparent">Apparent</button>
+      </div>
+      <div class="model" id="modelLabel"></div>
+    </div>
+  </div>
+
+  <div id="errBox" style="display:none" class="err"></div>
+
+  <div class="panel">
+    <div class="readout" id="readout">
+      <div class="cell timestamp">
+        <div class="label">Time at waypoint</div>
+        <div class="value" id="r-time">--</div>
+        <div class="sub" id="r-sub">--</div>
+      </div>
+      <div class="cell wind">
+        <div class="label">Wind (TWS / TWD)</div>
+        <div class="value">
+          <span id="r-tws">--</span><span class="unit">kts</span>
+          <span class="small"> · <span id="r-twd">---</span>°T</span>
+        </div>
+      </div>
+      <div class="cell gust">
+        <div class="label">Gust</div>
+        <div class="value"><span id="r-gust">--</span><span class="unit">kts</span><span class="est">est.</span></div>
+      </div>
+      <div class="cell" id="cell-twa">
+        <div class="label">TWA</div>
+        <div class="value"><span id="r-twa">--</span><span class="unit" id="r-twa-side"></span></div>
+      </div>
+      <div class="cell" id="cell-awa">
+        <div class="label">AWA / AWS</div>
+        <div class="value">
+          <span id="r-awa">--</span><span class="unit" id="r-awa-side"></span>
+          <span class="small"> · <span id="r-aws">--</span>kt</span>
+        </div>
+      </div>
+      <div class="cell sog">
+        <div class="label">SOG</div>
+        <div class="value"><span id="r-sog">--</span><span class="unit">kts</span></div>
+      </div>
+      <div class="cell">
+        <div class="label">Distance</div>
+        <div class="value"><span id="r-dist">--</span><span class="unit">nm</span></div>
+      </div>
+      <div class="cell pres">
+        <div class="label">Pressure</div>
+        <div class="value"><span id="r-pres">--</span><span class="unit">hPa</span></div>
+      </div>
+    </div>
+
+    <div class="arrowbar">
+      <div><span id="modeLabel">True wind</span> · <span id="modeRefLabel">compass · N ↑ · arrows blow downwind</span></div>
+      <div class="scale">
+        <span><span class="sw" style="background:#4ec9ff"></span>&lt;6</span>
+        <span><span class="sw" style="background:#4ade80"></span>6–12</span>
+        <span><span class="sw" style="background:#ffd166"></span>12–18</span>
+        <span><span class="sw" style="background:#ff7eb6"></span>18–24</span>
+        <span><span class="sw" style="background:#ff5252"></span>24+ kts</span>
+      </div>
+    </div>
+
+    <div class="chart-host">
+      <svg id="chart" viewBox="0 0 1140 460" preserveAspectRatio="xMidYMid meet"></svg>
+    </div>
+
+    <div class="footer">
+      <div class="legend" id="legend">
+        <button class="tws active" data-series="tws"><span class="swatch"></span>True Wind Speed</button>
+        <button class="gust active" data-series="gust"><span class="swatch"></span>Gust (est.)</button>
+        <button class="sog active" data-series="sog"><span class="swatch"></span>SOG</button>
+      </div>
+      <div class="meta">
+        <span>Total <strong id="m-dist">--</strong></span>
+        <span>Duration <strong id="m-dur">--</strong></span>
+        <span>Avg <strong id="m-avg">--</strong></span>
+      </div>
+    </div>
+
+    <div class="keybar">
+      <!-- TRUE example: compass-relative, north up, arrow blows downwind -->
+      <div class="keyitem">
+        <svg viewBox="-32 -32 64 64" class="keysvg">
+          <!-- Compass ring -->
+          <circle cx="0" cy="0" r="22" fill="rgba(0,0,0,0.25)" stroke="#2a4a78" stroke-width="0.5"/>
+          <text x="0" y="-25" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace" letter-spacing="0.1em">N</text>
+          <text x="25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">E</text>
+          <text x="0" y="29" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">S</text>
+          <text x="-25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">W</text>
+          <!-- Faded boat rotated to COG = 90° (heading East) -->
+          <g transform="rotate(90)">
+            <path d="M0,-12 C5,-8 6,5 4,12 L-4,12 C-6,5 -5,-8 0,-12 Z"
+                  fill="rgba(255, 209, 102, 0.28)" stroke="rgba(255, 209, 102, 0.55)"
+                  stroke-width="0.6"/>
+          </g>
+          <!-- Arrow (NW wind: comes from 315°, blows toward 135° SE) -->
+          <g transform="rotate(135)">
+            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
+                  stroke-linecap="round"/>
+            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <div class="keytext">
+          <strong>TRUE</strong> &mdash; compass-aligned (N&nbsp;↑). Boat rotates to its COG; arrow blows downwind in compass terms (head where wind goes&nbsp;TO).
+        </div>
+      </div>
+      <!-- APPARENT example: boat-relative, bow up, faded boat + arrow -->
+      <div class="keyitem">
+        <svg viewBox="-32 -32 64 64" class="keysvg">
+          <!-- Faded boat outline (bow up) -->
+          <path d="M0,-16 C6.5,-11 8,7 5.5,16 L-5.5,16 C-8,7 -6.5,-11 0,-16 Z"
+                fill="rgba(255, 209, 102, 0.18)" stroke="rgba(255, 209, 102, 0.4)"
+                stroke-width="0.6"/>
+          <text x="0" y="-22" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace" letter-spacing="0.1em">BOW ↑</text>
+          <!-- Arrow showing AWA = 30° stbd: head points downwind (telltale direction) -->
+          <g transform="rotate(210)">
+            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
+                  stroke-linecap="round"/>
+            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <div class="keytext">
+          <strong>APPARENT</strong> &mdash; boat-relative (bow&nbsp;↑). Faded boat backdrop, arrow head points where the wind <em>blows to</em> (telltale / wind-feel direction).
+        </div>
+      </div>
+      <div class="keylive">
+        At cursor: TWA <span id="live-twa">--</span> · AWA <span id="live-awa">--</span> &nbsp;
+        <em>Apparent shifts forward by Δ <span id="live-delta">--</span></em>
+        <div class="keynote-est">Gust = TWS&nbsp;×&nbsp;1.35 (est.). SOG from leg distance ÷ leg time. AWA &amp; AWS derived from TWS, TWA, SOG.</div>
+      </div>
+    </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+let DATA = [];
+let PASSAGE_START_MS = null, PASSAGE_END_MS = null;
+
+// ---------- Math ----------
+function apparent(tws, twa_signed, sog) {
+  const twa_rad = twa_signed * Math.PI / 180;
+  const x = sog + tws * Math.cos(twa_rad);
+  const y = tws * Math.sin(twa_rad);
+  const aws = Math.sqrt(x*x + y*y);
+  const awa = Math.atan2(y, x) * 180 / Math.PI;
+  return { aws, awa };
+}
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 3440.065; // nautical miles
+  const toRad = d => d * Math.PI / 180;
+  const dlat = toRad(lat2 - lat1);
+  const dlon = toRad(lon2 - lon1);
+  const a = Math.sin(dlat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dlon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function precompute(points) {
+  // NOTE: sog is NOT recomputed here — the Python payload provides it (or null
+  // for outside-passage points). We only compute leg_nm, cum_nm (for footer
+  // totals from in-passage points), apparent wind, and gust estimate.
+  let cum = 0;
+  points.forEach((p, i) => {
+    if (i === 0) {
+      p.leg_nm = p.leg_nm || 0;
+      p.cum_nm = p.cum_nm || 0;
+    } else {
+      const prev = points[i-1];
+      const nm = haversine(prev.lat, prev.lon, p.lat, p.lon);
+      p.leg_nm = +nm.toFixed(2);
+      // Only accumulate distance for in-passage points
+      if (p.in_passage) {
+        cum += nm;
+      }
+      p.cum_nm = +cum.toFixed(1);
+    }
+    // sog from payload: null for outside-passage, float for in-passage
+    const s = (p.sog == null) ? 0 : p.sog;
+    const { aws, awa } = apparent(p.tws, p.twa, s);
+    p.aws = aws;
+    p.awa = awa;
+    p.gust = p.tws * 1.35;
+  });
+}
+
+// ---------- Layout (computed per render based on DATA) ----------
+const W = 1140, H = 460;
+const M = { top: 70, right: 30, bottom: 38, left: 50 };
+const innerW = W - M.left - M.right;
+const innerH = H - M.top - M.bottom;
+const arrowsRowY = M.top - 28;
+
+function speedColor(kts) {
+  if (kts < 6)  return '#4ec9ff';
+  if (kts < 12) return '#4ade80';
+  if (kts < 18) return '#ffd166';
+  if (kts < 24) return '#ff7eb6';
+  return '#ff5252';
+}
+
+const svg = document.getElementById('chart');
+const NS = 'http://www.w3.org/2000/svg';
+function el(name, attrs = {}, parent = svg) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  parent.appendChild(e);
+  return e;
+}
+
+// ---------- State ----------
+let arrowMode = 'true';
+let currentIdx = 1;
+
+// References to element groups, refreshed each render
+let xScale, yScale, tMin, tMax, speed_max;
+let twsLineEl, twsAreaEl, gustEl, sogEl;
+let arrowsGroup, indicatorPositions;
+let cursor, cDotTws, cDotGust, cDotSog;
+
+function render() {
+  if (!DATA || DATA.length === 0) return;
+
+  // Clear svg
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+  // Defs
+  const defs = el('defs');
+  const grad = el('linearGradient', { id: 'twsArea', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+  el('stop', { offset: '0%', 'stop-color': '#4ec9ff', 'stop-opacity': '0.22' }, grad);
+  el('stop', { offset: '100%', 'stop-color': '#4ec9ff', 'stop-opacity': '0' }, grad);
+
+  // Scales
+  tMin = DATA[0].ts_ms;
+  tMax = DATA[DATA.length-1].ts_ms;
+  const speeds = [...DATA.map(d => d.tws), ...DATA.map(d => d.gust),
+                  ...DATA.map(d => d.sog).filter(v => v !== null)];
+  speed_max = Math.ceil(Math.max(...speeds) / 5) * 5 + 5;
+  const speed_min = 0;
+  xScale = t => M.left + (t - tMin) / (tMax - tMin) * innerW;
+  yScale = v => M.top + innerH - (v - speed_min) / (speed_max - speed_min) * innerH;
+
+  // Plot area background
+  el('rect', { x: M.left, y: M.top, width: innerW, height: innerH, fill: 'rgba(0,0,0,0.18)' });
+
+  // Y-axis grid + labels
+  const speedTicks = 6;
+  for (let i = 0; i <= speedTicks; i++) {
+    const v = speed_min + (speed_max - speed_min) * i / speedTicks;
+    const y = yScale(v);
+    el('line', { x1: M.left, x2: M.left + innerW, y1: y, y2: y,
+      stroke: '#1f3658', 'stroke-width': i === 0 ? 1.5 : 0.5,
+      'stroke-dasharray': i === 0 ? '' : '2 4' });
+    el('text', { x: M.left - 8, y: y + 4, 'text-anchor': 'end',
+      fill: '#6f88b3', 'font-size': 10, 'font-family': 'var(--mono)' }).textContent = Math.round(v);
+  }
+  el('text', { x: M.left - 8, y: M.top - 8, 'text-anchor': 'end',
+    fill: '#d6e4ff', 'font-size': 10, 'font-family': 'var(--mono)',
+    'letter-spacing': '0.1em' }).textContent = 'kts';
+
+  // X-axis day grid
+  const dayMs = 24 * 3600 * 1000;
+  const startDay = new Date(tMin); startDay.setUTCHours(0,0,0,0);
+  let d = startDay.getTime();
+  while (d <= tMax + dayMs) {
+    if (d >= tMin && d <= tMax) {
+      const x = xScale(d);
+      el('line', { x1: x, x2: x, y1: M.top, y2: M.top + innerH,
+        stroke: '#1f3658', 'stroke-width': 0.8, 'stroke-dasharray': '1 5' });
+      const dt = new Date(d);
+      const lbl = String(dt.getUTCMonth()+1).padStart(2,'0') + '/' + String(dt.getUTCDate()).padStart(2,'0');
+      el('text', { x: x, y: M.top + innerH + 18, 'text-anchor': 'middle',
+        fill: '#6f88b3', 'font-size': 11, 'font-family': 'var(--mono)' }).textContent = lbl;
+    }
+    d += dayMs;
+  }
+
+  // Passage start / end vertical green dotted lines
+  if (PASSAGE_START_MS !== null) {
+    const t = PASSAGE_START_MS;
+    if (t >= tMin && t <= tMax) {
+      el('line', {
+        x1: xScale(t), x2: xScale(t), y1: M.top, y2: M.top + innerH,
+        stroke: '#2bc25b', 'stroke-width': 1.5, 'stroke-dasharray': '4 4', opacity: 0.85
+      });
+    }
+  }
+  if (PASSAGE_END_MS !== null) {
+    const t = PASSAGE_END_MS;
+    if (t >= tMin && t <= tMax) {
+      el('line', {
+        x1: xScale(t), x2: xScale(t), y1: M.top, y2: M.top + innerH,
+        stroke: '#2bc25b', 'stroke-width': 1.5, 'stroke-dasharray': '4 4', opacity: 0.85
+      });
+    }
+  }
+
+  // TWS area + line
+  const twsPathD = DATA.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.tws)}`).join(' ');
+  const twsAreaD = twsPathD + ` L${xScale(DATA[DATA.length-1].ts_ms)},${M.top + innerH} L${xScale(DATA[0].ts_ms)},${M.top + innerH} Z`;
+  twsAreaEl = el('path', { d: twsAreaD, fill: 'url(#twsArea)' });
+  twsLineEl = el('path', { d: twsPathD, fill: 'none', stroke: '#4ec9ff',
+    'stroke-width': 2, 'stroke-linecap': 'round' });
+
+  // Gust line (dotted)
+  const gustPathD = DATA.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.gust)}`).join(' ');
+  gustEl = el('path', { d: gustPathD, fill: 'none', stroke: '#4ec9ff',
+    'stroke-width': 1.5, 'stroke-dasharray': '2 4', opacity: 0.85, 'stroke-linecap': 'round' });
+
+  // SOG line — only in-passage points that have non-null sog
+  const sogPoints = DATA.filter(p => p.sog !== null);
+  if (sogPoints.length > 0) {
+    const sogPathD = sogPoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.sog)}`).join(' ');
+    sogEl = el('path', { d: sogPathD, fill: 'none', stroke: '#ffd166',
+      'stroke-width': 1.8, opacity: 0.88 });
+  } else {
+    sogEl = el('path', { d: '', fill: 'none', stroke: '#ffd166', opacity: 0 });
+  }
+
+  // Arrows
+  arrowsGroup = el('g', { id: 'arrowsRow' });
+  indicatorPositions = [];
+  const stride = Math.max(1, Math.ceil(DATA.length / 22));
+  DATA.forEach((p, i) => {
+    if (i % stride === 0 || i === DATA.length - 1) indicatorPositions.push(i);
+  });
+  buildIndicators(arrowMode);
+
+  // Crosshair
+  cursor = el('line', {
+    x1: 0, x2: 0, y1: M.top, y2: M.top + innerH,
+    stroke: '#a3e635', 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: 0
+  });
+  cDotTws  = el('circle', { cx: 0, cy: 0, r: 5, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 2, opacity: 0 });
+  cDotGust = el('circle', { cx: 0, cy: 0, r: 3.5, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+  cDotSog  = el('circle', { cx: 0, cy: 0, r: 4, fill: '#ffd166',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+
+  // Hit area
+  const hit = el('rect', {
+    x: M.left, y: M.top, width: innerW, height: innerH,
+    fill: 'transparent', 'pointer-events': 'all'
+  });
+  hit.addEventListener('mousemove', onHover);
+  hit.addEventListener('touchmove', onTouch, { passive: false });
+
+  // Apply current legend toggles
+  applyLegend();
+
+  // Update footer totals (use in-passage sog points for avg)
+  const inPassage = DATA.filter(p => p.in_passage && p.sog !== null);
+  const totalNm = DATA[DATA.length - 1].cum_nm;
+  const totalHrs = (DATA[DATA.length-1].ts_ms - DATA[0].ts_ms) / 3600000;
+  document.getElementById('m-dist').textContent = totalNm.toFixed(0) + ' nm';
+  let dDays = Math.floor(totalHrs / 24);
+  let dHrs = Math.round(totalHrs - dDays * 24);
+  if (dHrs >= 24) { dDays += 1; dHrs -= 24; }
+  document.getElementById('m-dur').textContent = `${dDays}d ${dHrs}h`;
+  const avgSog = inPassage.length > 0
+    ? inPassage.reduce((s, p) => s + p.sog, 0) / inPassage.length
+    : 0;
+  document.getElementById('m-avg').textContent = avgSog > 0 ? avgSog.toFixed(1) + ' kts' : '--';
+}
+
+function buildIndicators(mode) {
+  while (arrowsGroup.firstChild) arrowsGroup.removeChild(arrowsGroup.firstChild);
+  indicatorPositions.forEach(i => {
+    const p = DATA[i];
+    // TRUE: compass-relative (north ↑). Arrow points where wind blows TO
+    //   (downwind, in compass terms). Boat is rotated by COG (brg from payload).
+    // APPARENT: boat-relative (bow ↑). Boat is always bow-up (rotation 0),
+    //   arrow rotates with AWA+180 to show the telltale / wind-feel direction.
+    let angle, speed, boatRot;
+    if (mode === 'apparent') {
+      angle = (p.awa + 180) % 360;
+      speed = p.aws;
+      boatRot = 0;
+    } else {
+      angle = (p.twd + 180) % 360;
+      speed = p.tws;
+      boatRot = p.brg || 0;
+    }
+    const col = speedColor(speed);
+    const x = xScale(p.ts_ms);
+    const g = el('g', { transform: `translate(${x}, ${arrowsRowY})` }, arrowsGroup);
+
+    // Faded boat backdrop — only shown for in-passage points
+    if (p.in_passage !== false) {
+      el('path', {
+        d: 'M0,-21 C8.5,-14 10.5,9 7.5,21 L-7.5,21 C-10.5,9 -8.5,-14 0,-21 Z',
+        fill: 'rgba(255, 209, 102, 0.28)',
+        stroke: 'rgba(255, 209, 102, 0.55)',
+        'stroke-width': 0.7,
+        transform: `rotate(${boatRot})`
+      }, g);
+    }
+
+    // Arrow group, rotated by angle (shown for all points including outside-passage)
+    const arrG = el('g', { transform: `rotate(${angle})` }, g);
+    el('line', { x1: 0, y1: 14, x2: 0, y2: -14,
+      stroke: col, 'stroke-width': 3.5, 'stroke-linecap': 'round' }, arrG);
+    el('path', {
+      d: 'M-7,-7 L0,-15 L7,-7',
+      stroke: col, 'stroke-width': 3.5, fill: 'none',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+    }, arrG);
+  });
+}
+
+// ---------- Hover handling ----------
+function findNearestIdx(t) {
+  let lo = 0, hi = DATA.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (DATA[mid].ts_ms < t) lo = mid + 1; else hi = mid;
+  }
+  if (lo > 0 && Math.abs(DATA[lo-1].ts_ms - t) < Math.abs(DATA[lo].ts_ms - t)) return lo - 1;
+  return lo;
+}
+function fmtTime(iso) {
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2,'0');
+  return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + 'Z';
+}
+function fmtDate(iso) {
+  const d = new Date(iso);
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return `${days[d.getUTCDay()]} ${d.getUTCDate()} ${months[d.getUTCMonth()]}`;
+}
+
+function onHover(e) {
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const inv = svg.getScreenCTM().inverse();
+  const p = pt.matrixTransform(inv);
+  const ratio = (p.x - M.left) / innerW;
+  const t = tMin + ratio * (tMax - tMin);
+  setReadout(findNearestIdx(t));
+}
+function onTouch(e) {
+  e.preventDefault();
+  const t0 = e.touches[0];
+  const pt = svg.createSVGPoint();
+  pt.x = t0.clientX; pt.y = t0.clientY;
+  const inv = svg.getScreenCTM().inverse();
+  const p = pt.matrixTransform(inv);
+  const ratio = (p.x - M.left) / innerW;
+  const t = tMin + ratio * (tMax - tMin);
+  setReadout(findNearestIdx(t));
+}
+
+function setReadout(idx) {
+  if (!DATA || DATA.length === 0) return;
+  currentIdx = idx;
+  const p = DATA[idx];
+  document.getElementById('r-time').textContent = fmtTime(p.t);
+  document.getElementById('r-sub').textContent = fmtDate(p.t) + ' · #' + (idx+1);
+  document.getElementById('r-tws').textContent = p.tws.toFixed(1);
+  document.getElementById('r-twd').textContent = String(p.twd).padStart(3,'0');
+  document.getElementById('r-gust').textContent = p.gust.toFixed(1);
+
+  document.getElementById('r-twa').textContent = p.twa_abs;
+  document.getElementById('r-twa-side').textContent = '°' + p.twa_side;
+  const twaCell = document.getElementById('cell-twa');
+  twaCell.classList.remove('tack-port', 'tack-stbd');
+  twaCell.classList.add(p.twa < 0 ? 'tack-port' : 'tack-stbd');
+
+  const awaAbs = Math.round(Math.abs(p.awa));
+  const awaSide = p.awa < 0 ? 'P' : 'S';
+  document.getElementById('r-awa').textContent = awaAbs;
+  document.getElementById('r-awa-side').textContent = '°' + awaSide;
+  document.getElementById('r-aws').textContent = p.aws.toFixed(1);
+  const awaCell = document.getElementById('cell-awa');
+  awaCell.classList.remove('tack-port', 'tack-stbd');
+  awaCell.classList.add(p.awa < 0 ? 'tack-port' : 'tack-stbd');
+
+  document.getElementById('r-sog').textContent = p.sog ? p.sog.toFixed(1) : '—';
+  document.getElementById('r-dist').textContent = p.cum_nm.toFixed(0);
+  document.getElementById('r-pres').textContent = p.pres;
+
+  // Live key area: TWA, AWA, and the forward-shift delta
+  document.getElementById('live-twa').textContent = `${p.twa_abs}°${p.twa_side}`;
+  document.getElementById('live-awa').textContent = `${awaAbs}°${awaSide}`;
+  const delta = Math.abs(p.twa) - Math.abs(p.awa);
+  const sign = delta > 0 ? '+' : (delta < 0 ? '−' : '');
+  document.getElementById('live-delta').textContent = `${sign}${Math.abs(Math.round(delta))}°`;
+
+  const x = xScale(p.ts_ms);
+  cursor.setAttribute('x1', x); cursor.setAttribute('x2', x);
+  cursor.setAttribute('opacity', 1);
+  cDotTws.setAttribute('cx', x); cDotTws.setAttribute('cy', yScale(p.tws));  cDotTws.setAttribute('opacity', 1);
+  cDotGust.setAttribute('cx', x); cDotGust.setAttribute('cy', yScale(p.gust)); cDotGust.setAttribute('opacity', 0.9);
+  if (p.sog !== null) {
+    cDotSog.setAttribute('cx', x); cDotSog.setAttribute('cy', yScale(p.sog)); cDotSog.setAttribute('opacity', 1);
+  } else { cDotSog.setAttribute('opacity', 0); }
+}
+
+// ---------- Toggles ----------
+document.querySelectorAll('#modeToggle button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#modeToggle button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    arrowMode = btn.dataset.mode;
+    if (arrowMode === 'apparent') {
+      document.getElementById('modeLabel').textContent = 'Apparent wind';
+      document.getElementById('modeRefLabel').textContent = 'boat-relative · bow ↑ · arrow head blows downwind';
+    } else {
+      document.getElementById('modeLabel').textContent = 'True wind';
+      document.getElementById('modeRefLabel').textContent = 'compass · N ↑ · arrows blow downwind';
+    }
+    if (DATA && DATA.length > 0) {
+      buildIndicators(arrowMode);
+      setReadout(currentIdx);
+    }
+  });
+});
+
+// Series legend
+const seriesNodes = () => ({
+  tws:  [twsLineEl, twsAreaEl],
+  gust: [gustEl],
+  sog:  [sogEl]
+});
+function applyLegend() {
+  const map = seriesNodes();
+  document.querySelectorAll('#legend button').forEach(btn => {
+    const key = btn.dataset.series;
+    const isActive = btn.classList.contains('active');
+    map[key].forEach(node => { if (node) node.style.display = isActive ? '' : 'none'; });
+  });
+}
+document.querySelectorAll('#legend button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    btn.classList.toggle('active');
+    btn.classList.toggle('off', !btn.classList.contains('active'));
+    applyLegend();
+  });
+});
+
+// ---------- QWebChannel init ----------
+// Wait for Python to push data via QWebChannel
+if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined') {
+  new QWebChannel(qt.webChannelTransport, (channel) => {
+    const bridge = channel.objects.bridge;
+    bridge.dataReady.connect((jsonPayload) => {
+      const payload = JSON.parse(jsonPayload);
+      DATA = payload.points;
+      PASSAGE_START_MS = payload.passage_start_ms !== undefined ? payload.passage_start_ms : null;
+      PASSAGE_END_MS = payload.passage_end_ms !== undefined ? payload.passage_end_ms : null;
+      document.getElementById('modelLabel').textContent = payload.model_label || '';
+      precompute(DATA);
+      render();
+      setReadout(Math.min(1, DATA.length - 1));
+    });
+  });
+}
+</script>
+</body>
+</html>

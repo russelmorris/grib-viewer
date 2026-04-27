@@ -1,0 +1,41 @@
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from weather4d.ui.viewer.wind_chart import WindChart
+
+
+@pytest.fixture(scope="module")
+def qt_app():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+def test_wind_chart_instantiates(qt_app) -> None:
+    chart = WindChart()
+    assert chart.url().toString().endswith("wind_chart.html")
+
+
+def test_set_data_does_not_raise(qt_app) -> None:
+    chart = WindChart()
+    payload = {
+        "model_label": "test",
+        "passage_start_ms": 1777686660000,
+        "passage_end_ms": 1778289840000,
+        "points": [
+            {
+                "lat": -26.0, "lon": 153.0,
+                "t": "2026-05-02T01:51:00",
+                "ts_ms": 1777686660000,
+                "tws": 11.6, "twd": 171, "twa": 34, "twa_abs": 34, "twa_side": "S",
+                "pres": 1017, "brg": 137, "sog": None,
+                "leg_nm": 0, "cum_nm": 0,
+                "in_passage": True,
+            },
+        ],
+    }
+    chart.set_data(payload)  # Must not raise (queues until loadFinished)

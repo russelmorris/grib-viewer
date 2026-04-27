@@ -30,7 +30,7 @@ def test_tab_instantiates(qt_app) -> None:
     assert tab.library_panel is not None
     assert tab.chooser_row is not None
     assert tab.instrument_strip is not None
-    assert tab.time_series_dash is not None
+    assert tab.wind_chart is not None
     assert tab.viewer_map is not None
 
 

@@ -26,8 +26,8 @@ from ...viewer.types import ActiveSelection
 from .chooser_row import ChooserRow
 from .instrument_strip import InstrumentStrip
 from .library_panel import LibraryPanel
-from .time_series_dash import TimeSeriesDash
 from .viewer_map import ViewerMap
+from .wind_chart import WindChart
 
 log = logging.getLogger(__name__)
 
@@ -65,9 +65,8 @@ class ViewerTab(QWidget):
         self.instrument_strip = InstrumentStrip()
         right_layout.addWidget(self.instrument_strip)
 
-        self.time_series_dash = TimeSeriesDash()
-        self.time_series_dash.playhead_changed.connect(self._on_playhead_moved)
-        right_layout.addWidget(self.time_series_dash, 2)  # ~20%
+        self.wind_chart = WindChart()
+        right_layout.addWidget(self.wind_chart, 2)  # ~20%
 
         self.viewer_map = ViewerMap()
         right_layout.addWidget(self.viewer_map, 8)  # ~80%
@@ -103,19 +102,12 @@ class ViewerTab(QWidget):
         if route is not None:
             mid = route.departure + (route.eta - route.departure) / 2
             self._selection.playhead_time = mid
-            self.time_series_dash.set_passage_window(route.departure, route.eta)
-            self.time_series_dash.set_playhead(mid)
             latlngs = [(wp.lat, wp.lon) for wp in route.waypoints]
             self.viewer_map.set_route(latlngs)
 
         self._refresh_instruments()
         self._refresh_map_overlays()
-        self._refresh_time_series()
-
-    def _on_playhead_moved(self, t: datetime) -> None:
-        self._selection.playhead_time = t
-        self._refresh_instruments()
-        self._refresh_map_overlays()
+        self._refresh_wind_chart()
 
     def _refresh_instruments(self) -> None:
         sel = self._selection
@@ -151,30 +143,117 @@ class ViewerTab(QWidget):
             except Exception as e:
                 log.warning("%s render failed: %s", layer_name, e)
 
-    def _refresh_time_series(self) -> None:
-        """Sample the active weather GRIB at the route position+time for each
-        ACTUAL grib timestep. Uses list_grib_times so the X-axis matches
-        cfgrib's actual times, not GribFile.run + step_h offsets (which may
-        differ when GribFile.run was parsed from a PredictWind filename)."""
+    def _refresh_wind_chart(self) -> None:
+        """Build the chart payload from active selection and push to the HTML chart.
+
+        Time domain spans the full GRIB forecast horizon. For times before the
+        route's departure, sample wind at the first waypoint's position; for
+        times after the route's ETA, sample at the last waypoint. In-passage
+        times use the interpolated route position. Boat icons only show when
+        in_passage is True.
+
+        When no route is active, samples at the GRIB bounding-box centre for
+        every GRIB timestep, marking all points as not in-passage.
+        """
         sel = self._selection
-        if sel.route is None or sel.weather is None:
+        if sel.weather is None:
             return
+
         times = list_grib_times(sel.weather)
         if not times:
             return
-        wind_kt: list[float] = []
-        gust_kt: list[float] = []
+
+        points: list[dict] = []
+        passage_start_ms: int | None = None
+        passage_end_ms: int | None = None
+
+        if sel.route is not None:
+            passage_start_ms = int(sel.route.departure.timestamp() * 1000)
+            passage_end_ms = int(sel.route.eta.timestamp() * 1000)
+
         for t in times:
+            ts_ms = int(t.timestamp() * 1000)
+            in_passage = False
+            lat = lon = None
+            cog = 0
+            if sel.route is not None:
+                if t < sel.route.departure:
+                    wp0 = sel.route.waypoints[0]
+                    lat, lon, cog = wp0.lat, wp0.lon, int(wp0.cog_deg)
+                elif t > sel.route.eta:
+                    wpN = sel.route.waypoints[-1]
+                    lat, lon, cog = wpN.lat, wpN.lon, int(wpN.cog_deg)
+                else:
+                    in_passage = True
+                    wp_i = interpolate_route(sel.route, t)
+                    lat, lon, cog = wp_i.lat, wp_i.lon, int(wp_i.cog_deg)
+            else:
+                # No route — sample at the GRIB bbox centre
+                lat = (sel.weather.bbox.north + sel.weather.bbox.south) / 2
+                lon_raw = (sel.weather.bbox.east + sel.weather.bbox.west) / 2
+                if sel.weather.bbox.crosses_antimeridian:
+                    span = (sel.weather.bbox.east - sel.weather.bbox.west) % 360
+                    lon_raw = (sel.weather.bbox.west + span / 2) % 360
+                    if lon_raw > 180:
+                        lon_raw -= 360
+                lon = lon_raw
+
             try:
-                wp = interpolate_route(sel.route, t)
-                vals = sample_grib(sel.weather, lat=wp.lat, lon=wp.lon, t=t)
+                vals = sample_grib(sel.weather, lat=lat, lon=lon, t=t)
                 u = next((vals[k] for k in _U_KEYS if k in vals), 0.0)
                 v = next((vals[k] for k in _V_KEYS if k in vals), 0.0)
-                gust = next((vals[k] for k in _GUST_KEYS if k in vals), 0.0)
-                wind_kt.append(math.hypot(u, v) * _MS_TO_KT)
-                gust_kt.append(gust * _MS_TO_KT)
+                tws = math.hypot(u, v) * _MS_TO_KT
+                # Met convention: TWD is the direction wind blows FROM
+                twd = int(math.degrees(math.atan2(-u, -v)) % 360)
+                # TWA = TWD - COG, signed in [-180, 180]
+                twa = ((twd - cog + 540) % 360) - 180
             except Exception as e:
-                log.warning("time-series sample failed at %s: %s", t, e)
-                wind_kt.append(0.0)
-                gust_kt.append(0.0)
-        self.time_series_dash.set_wind_series(times=times, wind_kt=wind_kt, gust_kt=gust_kt)
+                log.warning("wind chart sample failed at %s: %s", t, e)
+                tws = 0.0
+                twd = 0
+                twa = 0
+
+            # SOG: in-passage uses the leg BSP from interpolate_route
+            sog: float | None = None
+            if in_passage and sel.route is not None:
+                wp_i = interpolate_route(sel.route, t)
+                sog = round(wp_i.bsp_kt, 2)
+
+            # Pressure (hPa): from msl if present
+            pres = 1013
+            try:
+                vals_p = sample_grib(sel.weather, lat=lat, lon=lon, t=t)
+                msl = next(
+                    (vals_p[k] for k in ("msl", "prmsl", "PRMSL", "MSL") if k in vals_p),
+                    None,
+                )
+                if msl is not None:
+                    pres = int(round(msl / 100))
+            except Exception:
+                pass
+
+            points.append({
+                "lat": lat,
+                "lon": lon,
+                "t": t.isoformat(),
+                "ts_ms": ts_ms,
+                "tws": round(tws, 1),
+                "twd": twd,
+                "twa": int(twa),
+                "twa_abs": abs(int(twa)),
+                "twa_side": "S" if twa >= 0 else "P",
+                "pres": pres,
+                "brg": cog,
+                "sog": sog,
+                "leg_nm": 0,  # JS recomputes from positions
+                "cum_nm": 0,  # JS recomputes
+                "in_passage": in_passage,
+            })
+
+        payload = {
+            "model_label": sel.weather.label,
+            "passage_start_ms": passage_start_ms,
+            "passage_end_ms": passage_end_ms,
+            "points": points,
+        }
+        self.wind_chart.set_data(payload)
