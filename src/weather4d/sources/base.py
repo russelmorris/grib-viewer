@@ -105,8 +105,9 @@ class FileSpec:
     # full-globe download — the free endpoint has no server-side subset).
     post_slice_bbox: BBox | None = None
     # Set when the downloader must use the copernicusmarine client instead
-    # of httpx (CMEMS does not expose direct URLs). T10 will replace `dict`
-    # with a TypedDict once the request shape stabilises.
+    # of httpx (CMEMS does not expose direct URLs). The shape is stable as
+    # of T10 — replace with a TypedDict in a future cleanup pass to give
+    # mypy/IDE coverage of key names.
     cmems_request: dict | None = None
     # Populated when one downloaded file contains multiple variables (e.g.
     # NOMADS g2sub bundles UGRD+VGRD+GUST in one GRIB). Defaults to None;

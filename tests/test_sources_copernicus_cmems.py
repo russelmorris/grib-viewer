@@ -22,7 +22,8 @@ def test_list_files_marks_cmems_request(tmp_path: Path) -> None:
     assert f.cmems_request is not None
     req = f.cmems_request
     assert req["dataset_id"] == "cmems_mod_glo_phy-cur_anfc_0.083deg_PT6H-i"
-    assert sorted(req["variables"]) == ["uo", "vo"]
+    # Sorted by Variable.value: u_current < v_current → uo, vo (deterministic).
+    assert req["variables"] == ["uo", "vo"]
     assert req["minimum_longitude"] == bb.west
     assert req["maximum_longitude"] == bb.east
     assert req["minimum_latitude"] == bb.south

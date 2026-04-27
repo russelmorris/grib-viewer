@@ -18,6 +18,21 @@ _VAR_MAP: dict[Variable, str] = {
 
 
 class CopernicusCmems(GribSource):
+    """Copernicus CMEMS global ocean surface currents (analysis + forecast).
+
+    Note on `latest_run`: it always anchors to today's 00Z. CMEMS analysis
+    ingests daily around 12 UTC, so calling this before 12 UTC returns
+    today's 00Z label but the actual data may not yet include the current
+    day. The label is consistent across the day and valid for subsetting;
+    do not infer real-time analysis currency from it.
+
+    Note on bundled files: `list_files` returns ONE FileSpec covering the
+    full time range from min(steps_h) to max(steps_h) — CMEMS subset() is
+    range-based, not per-step. T11's manifest writer treats this as a
+    single entry; downstream tools that need per-step records must inspect
+    the NetCDF time dimension directly.
+    """
+
     name = "copernicus_cmems"
     supported_variables = frozenset(_VAR_MAP)
     max_horizon_h = 240  # 10-day forecast for this dataset
