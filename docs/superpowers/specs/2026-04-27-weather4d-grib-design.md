@@ -21,6 +21,15 @@ Load downloaded GRIB; render a chosen variable on the map; import a GPX route or
 - Precipitation: faded bar chart
 - Wind, waves: include direction (barbs/arrows)
 
+**Visual reference for the wind/gust panel** (per `chart_dark_bg.png` provided 2026-04-27):
+- Dark (near-black) background with optional translucent map underlay
+- Two stacked time-series lines on the same axis: **wind** (lighter cyan) and **gusts** (darker blue), Y axis = knots
+- **Direction arrows** rendered along the top of the chart, one per timestep, pointing in the direction the wind is blowing *toward* on the chart's reference frame (so an arrow pointing top-to-bottom means the wind is from the top — i.e. the boat is sailing into it if the route is heading "up" the chart)
+- **Toggle: True Wind ↔ Apparent Wind** controls which directional value the arrows represent. AWA computed from boat speed (polar lookup along route) + heading + true wind vector
+- **Arrow colour by tack:** red for port-tack wind (wind on the port side of the route's bearing), green for starboard-tack — matching standard nav-light convention. A directly-on-the-nose arrow uses a neutral colour (yellow/white).
+- **Header readouts** show current values at the playhead: Wind, Gust, (later) Pressure, Temperature
+- **Vertical playhead** as a green dotted line; draggable to scrub the time axis; X axis shows date labels every day plus minor gridlines per timestep
+
 ### Phase 3 — Polars + routing analysis
 Ingest CSV polars (combined + per-sail). Compute and plot:
 - Apparent wind angle along a slid route position
