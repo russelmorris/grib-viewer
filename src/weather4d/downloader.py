@@ -78,6 +78,7 @@ class DownloadOrchestrator:
             target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_suffix(target.suffix + ".partial")
             last_err: Exception | None = None
+            last_was_pending = False  # True if last failure was 404 (data not yet posted)
             for delay in (0.0,) + self.retry_delays_s:
                 if delay:
                     await asyncio.sleep(delay)
@@ -85,15 +86,20 @@ class DownloadOrchestrator:
                     return await self._stream_to_partial(client, spec, partial)
                 except _Pending as e:
                     last_err = e
+                    last_was_pending = True
                     continue
                 except _Failed as e:
                     return FileResult(spec, "failed", None, str(e), final_path=None)
                 except httpx.HTTPError as e:
                     last_err = e
+                    last_was_pending = False
                     continue
+            # Distinguish "the server keeps returning 404, file probably not yet
+            # published" (pending — caller may want to retry later) from "the
+            # server is down or the connection is broken" (failed).
             return FileResult(
                 spec,
-                "failed",
+                "pending" if last_was_pending else "failed",
                 None,
                 str(last_err) if last_err else "exhausted",
                 final_path=None,
@@ -133,6 +139,10 @@ class DownloadOrchestrator:
             try:
                 final = postslice_to_netcdf(target, spec.post_slice_bbox)
             except Exception as e:
+                # Don't leave an orphaned full-globe .grib2 on disk after a
+                # post-slice failure — the manifest says failed but a partial
+                # .grib2 lying around would mislead any tool inspecting the dir.
+                target.unlink(missing_ok=True)
                 msg = f"post-slice failed: {e!r}"
                 return FileResult(spec, "failed", None, msg, final_path=None)
         else:

@@ -1,6 +1,9 @@
 # Runtime artefacts
 outputs/
 *.partial
+# cfgrib leaves <name>.<8-char-hash>.idx sidecars beside any GRIB it reads.
+# Hash is data-dependent so we can't predict it; gitignore the pattern.
+*.idx
 
 # Python
 __pycache__/

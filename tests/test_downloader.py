@@ -131,28 +131,90 @@ async def test_resumes_partial_with_range(
     assert any("/gfs/f000" in r for r in requests_seen)
 
 
-async def test_404_is_marked_failed_after_retries(tmp_path: Path) -> None:
-    """A connection-refused URL is marked failed (not silently dropped)."""
+async def test_connection_refused_is_marked_failed(tmp_path: Path) -> None:
+    """Connect-refused URL: status=failed (server unreachable, not just missing)."""
     bbox = BBox(-10.0, -25.0, 165.0, 145.0)
     run = RunTime(2026, 4, 27, 12)
     run_dir = tmp_path / "noaa_gfs" / run.folder() / bbox.folder_name()
     spec = FileSpec(
-        url="http://127.0.0.1:1/never",  # will be connect-refused
+        url="http://127.0.0.1:1/never",
         variable=Variable.WIND10M_U,
         step_h=0,
         target=run_dir / "wind10m_u_f000.grib2",
     )
     orch = DownloadOrchestrator(concurrency=1, retry_delays_s=(0.01, 0.01, 0.01))
     await orch.run(
-        source_name="noaa_gfs",
-        run=run,
-        bbox=bbox,
-        variables=[Variable.WIND10M_U],
-        steps_h=[0],
-        specs=[spec],
+        source_name="noaa_gfs", run=run, bbox=bbox,
+        variables=[Variable.WIND10M_U], steps_h=[0], specs=[spec],
     )
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["files"][0]["status"] == "failed"
+
+
+async def test_404_is_marked_pending_after_retries(tmp_path: Path) -> None:
+    """A real 404 from the server (data not yet posted) marks status=pending."""
+    import socket as _socket
+
+    from aiohttp import web
+
+    async def always_404(request: web.Request) -> web.Response:
+        return web.Response(status=404, text="not found")
+
+    app = web.Application()
+    app.router.add_get("/{tail:.*}", always_404)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    s = _socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    site = web.TCPSite(runner, "127.0.0.1", port)
+    await site.start()
+    try:
+        bbox = BBox(-10.0, -25.0, 165.0, 145.0)
+        run = RunTime(2026, 4, 27, 12)
+        run_dir = tmp_path / "noaa_gfs" / run.folder() / bbox.folder_name()
+        spec = FileSpec(
+            url=f"http://127.0.0.1:{port}/gfs/not_yet",
+            variable=Variable.WIND10M_U, step_h=0,
+            target=run_dir / "wind10m_u_f000.grib2",
+        )
+        orch = DownloadOrchestrator(concurrency=1, retry_delays_s=(0.01, 0.01, 0.01))
+        await orch.run(
+            source_name="noaa_gfs", run=run, bbox=bbox,
+            variables=[Variable.WIND10M_U], steps_h=[0], specs=[spec],
+        )
+        manifest = json.loads((run_dir / "manifest.json").read_text())
+        assert manifest["files"][0]["status"] == "pending"
+    finally:
+        await runner.cleanup()
+
+
+async def test_manifest_records_variables_tuple(
+    tmp_path: Path, grib_server: tuple[str, list[str]], fixture_grib: bytes,
+) -> None:
+    """Bundled multi-variable FileSpec must surface all vars in the manifest."""
+    base, _ = grib_server
+    bbox = BBox(-10.0, -25.0, 165.0, 145.0)
+    run = RunTime(2026, 4, 27, 12)
+    run_dir = tmp_path / "noaa_gfs" / run.folder() / bbox.folder_name()
+    spec = FileSpec(
+        url=f"{base}/gfs/bundle",
+        variable=Variable.GUST10M,
+        variables=(Variable.GUST10M, Variable.WIND10M_U, Variable.WIND10M_V),
+        step_h=0,
+        target=run_dir / "gust10m+wind10m_u+wind10m_v_f000.grib2",
+    )
+    orch = DownloadOrchestrator(concurrency=1)
+    await orch.run(
+        source_name="noaa_gfs", run=run, bbox=bbox,
+        variables=[Variable.GUST10M, Variable.WIND10M_U, Variable.WIND10M_V],
+        steps_h=[0], specs=[spec],
+    )
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    entry = manifest["files"][0]
+    assert entry["variable"] == "gust10m"  # primary
+    assert entry["variables"] == ["gust10m", "wind10m_u", "wind10m_v"]  # bundle
 
 
 async def test_manifest_records_postslice_nc_path(
