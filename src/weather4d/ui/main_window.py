@@ -9,14 +9,19 @@ from PySide6.QtWidgets import QMainWindow, QSplitter, QVBoxLayout, QWidget
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("weather4d — GRIB Downloader")
+        self.setWindowTitle("weather4d")
+
+        from PySide6.QtWidgets import QTabWidget
 
         from .. import config
         from .download_panel import DownloadPanel
         from .map_view import MapView
         from .source_panel import SourcePanel
+        from .viewer.viewer_tab import ViewerTab
 
         self._cfg = config.load()
+
+        # --- Downloader tab (Phase 1) ---
         self.source_panel = SourcePanel()
         self.map_view = MapView()
         self.download_panel = DownloadPanel()
@@ -29,13 +34,26 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self.source_panel, 1)
         controls_layout.addWidget(self.download_panel, 1)
 
+        downloader_tab = QWidget()
+        downloader_layout = QVBoxLayout(downloader_tab)
+        downloader_layout.setContentsMargins(0, 0, 0, 0)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(controls)
         splitter.addWidget(self.map_view)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([400, 880])
-        self.setCentralWidget(splitter)
+        downloader_layout.addWidget(splitter)
+
+        # --- Viewer tab (Phase 2) ---
+        self.viewer_tab = ViewerTab()
+
+        # --- Tab container as central widget ---
+        tabs = QTabWidget()
+        tabs.addTab(downloader_tab, "Downloader")
+        tabs.addTab(self.viewer_tab, "Viewer")
+        self.setCentralWidget(tabs)
+
         self._build_menu()
 
     def _build_menu(self) -> None:
