@@ -1,0 +1,98 @@
+"""In-memory GRIB + Route registries with optional folder scanning."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Literal
+
+from .gpx_io import GpxParseError, parse_route
+from .grib_meta import GribMetaError, extract_grib_meta
+from .types import GribFile, RouteFile
+
+_GRIB_EXTS = {".grb", ".grib", ".grib2", ".nc"}
+_GPX_EXTS = {".gpx"}
+
+_OnChange = Callable[[], None]
+
+
+class Library:
+    """In-memory registry of loaded GRIBs and routes.
+
+    Use `scan_folder` to populate from a directory, or `add_file` for
+    individual file additions (e.g. drag-drop from the GUI). Listeners
+    registered via `on_change` are called whenever the inventory changes.
+
+    A future task (T13) will wire watchdog folder-watching to call
+    `add_file` / `remove_file` on filesystem events.
+    """
+
+    def __init__(self) -> None:
+        self._gribs: dict[Path, GribFile] = {}
+        self._routes: dict[Path, RouteFile] = {}
+        self._listeners: list[_OnChange] = []
+
+    @property
+    def gribs(self) -> tuple[GribFile, ...]:
+        return tuple(self._gribs.values())
+
+    @property
+    def routes(self) -> tuple[RouteFile, ...]:
+        return tuple(self._routes.values())
+
+    def on_change(self, listener: _OnChange) -> None:
+        self._listeners.append(listener)
+
+    def add_file(self, path: Path) -> Literal["grib", "route"] | None:
+        """Add a single file. Returns kind on success, None if unsupported
+        (extension or content not recognised). Notifies listeners on success."""
+        kind = _classify(path)
+        if kind is None:
+            return None
+        try:
+            if kind == "grib":
+                self._gribs[path] = extract_grib_meta(path)
+            else:
+                self._routes[path] = parse_route(path)
+        except (GribMetaError, GpxParseError):
+            return None
+        self._notify()
+        return kind
+
+    def remove_file(self, path: Path) -> bool:
+        """Remove a file from the registry. Returns True if anything changed."""
+        removed = False
+        if path in self._gribs:
+            del self._gribs[path]
+            removed = True
+        if path in self._routes:
+            del self._routes[path]
+            removed = True
+        if removed:
+            self._notify()
+        return removed
+
+    def scan_folder(self, folder: Path) -> None:
+        """Recursively add every file under `folder` that has a recognised
+        extension. Notifies once per added file."""
+        for child in _walk_files(folder):
+            self.add_file(child)
+
+    def _notify(self) -> None:
+        for ln in self._listeners:
+            ln()
+
+
+def _classify(path: Path) -> Literal["grib", "route"] | None:
+    suffix = path.suffix.lower()
+    if suffix in _GRIB_EXTS:
+        return "grib"
+    if suffix in _GPX_EXTS:
+        return "route"
+    return None
+
+
+def _walk_files(folder: Path) -> Iterable[Path]:
+    for p in folder.rglob("*"):
+        if p.is_file():
+            yield p
