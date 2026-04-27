@@ -9,12 +9,22 @@ def test_bbox_validates_lat_lon() -> None:
     BBox(north=10.0, south=-10.0, east=20.0, west=-20.0)
     with pytest.raises(ValueError, match="north"):
         BBox(north=-10.0, south=10.0, east=0.0, west=0.0)
-    with pytest.raises(ValueError, match="east"):
-        BBox(north=10.0, south=-10.0, east=-20.0, west=20.0)
+    # east < west is now LEGAL (antimeridian crossing); only zero-width is rejected
+    with pytest.raises(ValueError, match="zero-width"):
+        BBox(north=10.0, south=-10.0, east=20.0, west=20.0)
     with pytest.raises(ValueError, match="latitude"):
         BBox(north=91.0, south=0.0, east=0.0, west=0.0)
     with pytest.raises(ValueError, match="longitude"):
         BBox(north=10.0, south=-10.0, east=181.0, west=0.0)
+
+
+def test_bbox_antimeridian_crossing_is_allowed() -> None:
+    """PredictWind GRIBs span the Pacific via the antimeridian."""
+    bb = BBox(north=-8.0, south=-51.0, east=-166.0, west=118.0)
+    assert bb.crosses_antimeridian is True
+    # A normal non-crossing bbox does not flag.
+    bb2 = BBox(north=10.0, south=-10.0, east=20.0, west=-20.0)
+    assert bb2.crosses_antimeridian is False
 
 
 def test_bbox_folder_name() -> None:

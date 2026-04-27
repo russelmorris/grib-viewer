@@ -29,7 +29,12 @@ class Variable(StrEnum):
 
 @dataclass(frozen=True)
 class BBox:
-    """Geographic bounding box, lat/lon in degrees."""
+    """Geographic bounding box, lat/lon in degrees.
+
+    Longitude convention: signed values in [-180, 180]. When ``east < west``
+    the bbox crosses the antimeridian (e.g. east=-166, west=118 covers a
+    Pacific span from Australia through the dateline to Hawaii).
+    """
 
     north: float
     south: float
@@ -43,8 +48,13 @@ class BBox:
             raise ValueError("longitude out of range [-180, 180]")
         if self.north <= self.south:
             raise ValueError("north must be > south")
-        if self.east <= self.west:
-            raise ValueError("east must be > west (no antimeridian crossing in MVP)")
+        # east == west would be a zero-width box — still reject that.
+        if self.east == self.west:
+            raise ValueError("east must not equal west (zero-width box)")
+
+    @property
+    def crosses_antimeridian(self) -> bool:
+        return self.east < self.west
 
     def folder_name(self) -> str:
         return f"N{_fmt(self.north)}_S{_fmt(self.south)}_E{_fmt(self.east)}_W{_fmt(self.west)}"

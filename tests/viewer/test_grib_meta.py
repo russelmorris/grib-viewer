@@ -18,8 +18,11 @@ def test_parse_gfs_filename() -> None:
     assert meta.run == datetime(2026, 4, 27, 1, 20, tzinfo=UTC)
     assert meta.bbox.north == -8.0
     assert meta.bbox.south == -51.0
-    assert meta.bbox.east == -118.0
-    assert meta.bbox.west == -166.0
+    # PredictWind's bbox crosses the antimeridian: east edge at -166°
+    # (= 194° in 0-360), west edge at +118°. Verified against cfgrib data.
+    assert meta.bbox.east == -166.0
+    assert meta.bbox.west == 118.0
+    assert meta.bbox.crosses_antimeridian is True
     assert meta.horizon_h == 360  # 15 days
     assert meta.step_h == 3
 
@@ -63,3 +66,45 @@ def test_extract_grib_meta_label_format(sample_ecmwf_wave_grib: Path) -> None:
     grib = extract_grib_meta(sample_ecmwf_wave_grib)
     assert grib.kind == "waves"
     assert "ECMWF_Wave" in grib.label
+
+
+def test_cfgrib_fallback_handles_0_360_longitudes(sample_gfs_grib: Path) -> None:
+    """The fallback path opens a GRIB and infers metadata. PredictWind files
+    use 0-360 longitudes that span the antimeridian (e.g. min=118, max=194).
+    The fallback must reconstruct the antimeridian-crossing BBox correctly."""
+    from weather4d.viewer.grib_meta import _extract_via_cfgrib
+
+    grib = _extract_via_cfgrib(sample_gfs_grib)
+    # The cfgrib path doesn't see the filename — it has to infer crossing
+    # from the data itself. With raw lons [118, ..., 194], normalising 194
+    # → -166 gives signed [118, ..., 180, -180, ..., -166]. The min(=-180
+    # or near it) and max(=180 or near it) of that range tell us the
+    # bounds INCLUDING the antimeridian span — the eastern edge is the
+    # value with smallest absolute distance from -180 (i.e. closest to the
+    # eastern stretch), and the western edge is the value with smallest
+    # distance from +180.
+    assert grib.bbox.crosses_antimeridian is True
+    # Western edge ≈ 118 (the smallest positive lon)
+    assert grib.bbox.west == pytest.approx(118.0, abs=0.5)
+    # Eastern edge ≈ -166 (the largest negative lon, i.e. closest to 0 from below)
+    assert grib.bbox.east == pytest.approx(-166.0, abs=0.5)
+    assert grib.bbox.north > grib.bbox.south
+    # cfgrib path infers kind from variable shortNames present
+    assert grib.kind in {"weather", "waves", "currents", "mixed"}
+
+
+def test_cfgrib_fallback_does_not_leave_idx_sidecar(
+    tmp_path: Path, sample_gfs_grib: Path
+) -> None:
+    """`xr.open_dataset(..., engine="cfgrib")` writes a .{hash}.idx sidecar
+    by default. We pass indexpath="" to suppress it so the GRIB directory
+    stays clean for the library scanner."""
+    import shutil
+
+    from weather4d.viewer.grib_meta import _extract_via_cfgrib
+
+    target = tmp_path / sample_gfs_grib.name
+    shutil.copy2(sample_gfs_grib, target)
+    _extract_via_cfgrib(target)
+    sidecars = list(tmp_path.glob("*.idx"))
+    assert sidecars == [], f"unexpected sidecars: {sidecars}"

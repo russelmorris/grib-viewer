@@ -32,9 +32,11 @@ _MODEL_KIND: dict[str, tuple[str, GribKind]] = {
 # Coordinate encoding notes:
 #   -8N   -> north = -8.0   (N suffix, negative value = Southern hemisphere)
 #   -51S  -> south = -51.0  (S suffix, negative value)
-#   -166E -> west  = -166.0 (E suffix value gives the WESTERN lon; -166 = 166°W)
-#   118W  -> east  = -118.0 (W suffix value is unsigned; negate to get lon;
-#                             118W = -118 lon = eastern edge of this region)
+#   -166E -> east  = -166.0 (E suffix → east edge; signed value; -166 = 166°W = 194° in 0-360)
+#   118W  -> west  = 118.0  (W suffix → west edge; signed value; 118 = 118°E)
+#
+# This bbox crosses the antimeridian (east=-166 < west=118) — the file spans
+# from Australia eastward across the dateline into the Pacific.
 _FILENAME_RE = re.compile(
     r"^(?P<date>\d{8})_(?P<time>\d{4})_(?P<model_token>[A-Za-z_]+?)_"
     r"(?P<res>\d+k)_(?P<horizon>\d+)d_(?P<step>\d+)h_"
@@ -75,14 +77,11 @@ def parse_predictwind_filename(name: str) -> _ParsedName:
     run = datetime.strptime(m.group("date") + m.group("time"), "%Y%m%d%H%M").replace(
         tzinfo=UTC
     )
-    # PredictWind coordinate encoding:
-    #   <value>E field holds the WESTERN longitude (sign already included).
-    #   <value>W field holds the EASTERN longitude magnitude; negate to get lon.
     bbox = BBox(
         north=float(m.group("n")),
         south=float(m.group("s")),
-        west=float(m.group("e")),
-        east=-float(m.group("w")),
+        east=float(m.group("e")),   # E suffix → east edge, signed value
+        west=float(m.group("w")),   # W suffix → west edge, signed value
     )
     horizon_h = int(m.group("horizon")) * 24
     step_h = int(m.group("step"))
@@ -159,9 +158,14 @@ def _extract_via_cfgrib(path: Path) -> GribFile:
     Used for Phase-1-downloaded files whose names follow a different
     convention (e.g. NOAA outputs/gribs/).
     """
+    import numpy as np
     import xarray as xr
 
-    ds = xr.open_dataset(path, engine="cfgrib")
+    # Suppress cfgrib's `.{hash}.idx` sidecar in the GRIB directory — it
+    # would otherwise pollute folders the library scans/watches.
+    ds = xr.open_dataset(
+        path, engine="cfgrib", backend_kwargs={"indexpath": ""}
+    )
     try:
         var_shortnames = set(ds.data_vars)
         kind = _infer_kind_from_shortnames(var_shortnames)
@@ -170,19 +174,26 @@ def _extract_via_cfgrib(path: Path) -> GribFile:
             run = _to_datetime_utc(ds["time"].values.flatten()[0])
         else:
             run = datetime.now(UTC)
-        # bbox from coordinate min/max
+        # bbox from coordinate min/max — normalise to [-180, 180] first, then
+        # detect antimeridian crossing by checking for values near both ±180.
         lat = ds["latitude"].values
         lon = ds["longitude"].values
-        raw_east = float(lon.max())
-        raw_west = float(lon.min())
-        # Normalise 0-360 encoded longitudes to -180..180.
-        east = raw_east if raw_east <= 180 else raw_east - 360
-        west = raw_west if raw_west <= 180 else raw_west - 360
+        norm_lons = np.where(lon > 180, lon - 360, lon)
+        near_pos_180 = bool((norm_lons > 170).any())
+        near_neg_180 = bool((norm_lons < -170).any())
+        if near_pos_180 and near_neg_180:
+            # Antimeridian-crossing: positive lons are the western side, negative
+            # lons are the eastern side (e.g. [118..180, -180..-166]).
+            west = float(norm_lons[norm_lons >= 0].min())
+            east = float(norm_lons[norm_lons < 0].max())
+        else:
+            west = float(norm_lons.min())
+            east = float(norm_lons.max())
         bbox = BBox(
             north=float(lat.max()),
             south=float(lat.min()),
-            east=east,
             west=west,
+            east=east,
         )
         # horizon + step from step coord
         if "step" in ds.coords:
