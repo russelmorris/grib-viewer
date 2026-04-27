@@ -39,3 +39,14 @@ def test_set_data_does_not_raise(qt_app) -> None:
         ],
     }
     chart.set_data(payload)  # Must not raise (queues until loadFinished)
+
+
+def test_wind_chart_exposes_hover_changed_signal(qt_app) -> None:
+    chart = WindChart()
+    assert hasattr(chart, "hover_changed")
+    # Connect a handler to verify the signal is emittable
+    captured: list[int] = []
+    chart.hover_changed.connect(captured.append)
+    # Manually trigger the bridge to simulate a JS callback
+    chart._bridge.notifyHover(1777686660000)
+    assert captured == [1777686660000]

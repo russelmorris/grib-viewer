@@ -685,6 +685,11 @@ function setReadout(idx) {
   if (p.sog !== null) {
     cDotSog.setAttribute('cx', x); cDotSog.setAttribute('cy', yScale(p.sog)); cDotSog.setAttribute('opacity', 1);
   } else { cDotSog.setAttribute('opacity', 0); }
+
+  // Notify Qt-side listeners (e.g. InstrumentStrip) of the hover ts_ms.
+  if (bridgeRef && DATA[idx]) {
+    bridgeRef.notifyHover(DATA[idx].ts_ms);
+  }
 }
 
 // ---------- Toggles ----------
@@ -730,11 +735,14 @@ document.querySelectorAll('#legend button').forEach(btn => {
 });
 
 // ---------- QWebChannel init ----------
+// Module-level reference so setReadout can call bridge.notifyHover().
+let bridgeRef = null;
+
 // Wait for Python to push data via QWebChannel
 if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined') {
   new QWebChannel(qt.webChannelTransport, (channel) => {
-    const bridge = channel.objects.bridge;
-    bridge.dataReady.connect((jsonPayload) => {
+    bridgeRef = channel.objects.bridge;
+    bridgeRef.dataReady.connect((jsonPayload) => {
       const payload = JSON.parse(jsonPayload);
       DATA = payload.points;
       PASSAGE_START_MS = payload.passage_start_ms !== undefined ? payload.passage_start_ms : null;

@@ -66,6 +66,7 @@ class ViewerTab(QWidget):
         right_layout.addWidget(self.instrument_strip)
 
         self.wind_chart = WindChart()
+        self.wind_chart.hover_changed.connect(self._on_chart_hover)
         right_layout.addWidget(self.wind_chart, 2)  # ~20%
 
         self.viewer_map = ViewerMap()
@@ -118,6 +119,28 @@ class ViewerTab(QWidget):
             inst = compute_instruments(sel, sel.playhead_time)
         except Exception as e:
             log.warning("compute_instruments failed: %s", e)
+            self.instrument_strip.clear()
+            return
+        self.instrument_strip.update(inst)
+        self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
+
+    def _on_chart_hover(self, ts_ms: int) -> None:
+        """Handler for the WindChart hover signal — keeps the InstrumentStrip
+        and map boat marker in sync with the cursor on the chart."""
+        t = datetime.fromtimestamp(ts_ms / 1000, tz=UTC)
+        self._selection.playhead_time = t
+        sel = self._selection
+        if sel.weather is None or sel.route is None:
+            return
+        # Only update instruments + boat marker when the cursor is inside the
+        # passage (BSP and AWA are only meaningful at route waypoints).
+        if t < sel.route.departure or t > sel.route.eta:
+            self.instrument_strip.clear()
+            return
+        try:
+            inst = compute_instruments(sel, t)
+        except Exception as e:
+            log.warning("compute_instruments failed in hover: %s", e)
             self.instrument_strip.clear()
             return
         self.instrument_strip.update(inst)

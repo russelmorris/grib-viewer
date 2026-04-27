@@ -5,21 +5,41 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QObject, QUrl, Signal, Slot
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 
 class _Bridge(QObject):
+    """JS↔Python bridge.
+
+    - Python -> JS: emit `dataReady` with a JSON payload; JS connects to it.
+    - JS -> Python: JS calls `bridge.notifyHover(ts_ms)`; we re-emit as `hover`
+      to the WindChart widget which exposes it as `hover_changed`.
+    """
+
     dataReady = Signal(str)  # JSON-serialised payload
+    hover = Signal("long long")  # ts_ms (UTC milliseconds since epoch)
+
+    @Slot("long long")
+    def notifyHover(self, ts_ms: int) -> None:
+        self.hover.emit(ts_ms)
 
 
 class WindChart(QWebEngineView):
-    """Embedded HTML/SVG wind chart. Call set_data(payload) to feed it."""
+    """Embedded HTML/SVG wind chart. Call set_data(payload) to feed it.
+
+    Emits `hover_changed(ts_ms)` whenever the user moves the cursor over
+    the chart. Listeners can use this to drive other widgets (e.g. an
+    instrument strip) in sync with the chart's readout.
+    """
+
+    hover_changed = Signal("long long")  # ts_ms (UTC ms since epoch)
 
     def __init__(self) -> None:
         super().__init__()
         self._bridge = _Bridge()
+        self._bridge.hover.connect(self.hover_changed.emit)
         channel = QWebChannel(self.page())
         channel.registerObject("bridge", self._bridge)
         self.page().setWebChannel(channel)
