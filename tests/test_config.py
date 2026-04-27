@@ -81,3 +81,12 @@ def test_set_credentials_rejects_empty(memory_keyring: None) -> None:
     with pytest.raises(ValueError, match="non-empty"):
         config.set_cmems_credentials("user", "")
     assert config.get_cmems_credentials() is None
+
+
+def test_library_folders_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "_config_path", lambda: tmp_path / "config.json")
+    cfg = config.load()
+    assert cfg.library_folders == []
+    cfg.library_folders = [tmp_path / "a", tmp_path / "b"]
+    config.save(cfg)
+    assert config.load().library_folders == [tmp_path / "a", tmp_path / "b"]

@@ -31,6 +31,7 @@ class Config:
     download_dir: Path = field(default_factory=default_download_dir)
     last_source: str = "noaa_gfs"
     concurrency: int = 4
+    library_folders: list[Path] = field(default_factory=list)
 
 
 def load() -> Config:
@@ -42,6 +43,7 @@ def load() -> Config:
         download_dir=Path(raw.get("download_dir", str(default_download_dir()))),
         last_source=raw.get("last_source", "noaa_gfs"),
         concurrency=int(raw.get("concurrency", 4)),
+        library_folders=[Path(p) for p in raw.get("library_folders", [])],
     )
 
 
@@ -50,6 +52,7 @@ def save(cfg: Config) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     serial = asdict(cfg)
     serial["download_dir"] = str(cfg.download_dir)
+    serial["library_folders"] = [str(p) for p in cfg.library_folders]
     path.write_text(json.dumps(serial, indent=2))
 
 
