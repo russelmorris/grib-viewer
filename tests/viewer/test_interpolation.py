@@ -1,3 +1,4 @@
+import math
 from datetime import timedelta
 from pathlib import Path
 
@@ -33,8 +34,8 @@ def test_sample_grib_handles_negative_longitude(sample_gfs_grib: Path) -> None:
     grib = extract_grib_meta(sample_gfs_grib)
     values = sample_grib(grib, lat=-26.0, lon=-170.0, t=grib.run)
     assert isinstance(values, dict)
-    # The value should be a float (not NaN — point is inside the bbox)
-    assert all(isinstance(v, float) for v in values.values())
+    # The value should be a finite float (not NaN — point is inside the bbox)
+    assert all(math.isfinite(v) for v in values.values())
 
 
 def test_interpolate_route_at_first_waypoint(sample_gpx: Path) -> None:
@@ -74,3 +75,56 @@ def test_interpolate_route_clamps_after_eta(sample_gpx: Path) -> None:
     wp = interpolate_route(route, after)
     assert wp.lat == route.waypoints[-1].lat
     assert wp.lon == route.waypoints[-1].lon
+
+
+def test_sample_grib_2d_uses_bilinear_interp(repo_root: Path) -> None:
+    """A single-step GRIB has shape (lat, lon). The interp must use the
+    actual requested lat/lon, not silently return the top-left corner."""
+    from weather4d.viewer.grib_meta import _extract_via_cfgrib
+
+    fixture = repo_root / "tests" / "fixtures" / "sample.grib2"
+    grib = _extract_via_cfgrib(fixture)
+    # The fixture covers lat -10..-15, lon 145..150 (small Pacific bbox)
+    # Sample two distinct points — the values must differ.
+    v_corner = sample_grib(grib, lat=-10.0, lon=145.0, t=grib.run)
+    v_other = sample_grib(grib, lat=-12.5, lon=147.5, t=grib.run)
+    # At minimum, one of the wind components should differ between the two
+    # distinct grid points (unless the field happens to be uniform — unlikely)
+    assert any(
+        v_corner.get(k) != v_other.get(k)
+        for k in v_corner
+        if v_corner.get(k) is not None and v_other.get(k) is not None
+    )
+
+
+def test_sample_grib_at_run_time_does_not_extrapolate(sample_gfs_grib: Path) -> None:
+    """The GRIB's first step is f003 (no f000). Sampling at the run anchor
+    must clamp to the first step, not extrapolate to a fictional pre-step
+    value."""
+    import xarray as xr
+
+    from weather4d.viewer.grib_meta import _to_datetime_utc
+
+    ds = xr.open_dataset(
+        sample_gfs_grib, engine="cfgrib", backend_kwargs={"indexpath": ""}
+    )
+    try:
+        run_anchor = _to_datetime_utc(ds["time"].values.flatten()[0])
+        first_step_ns = int(ds["step"].values[0])  # already int64 ns
+        first_step_h = first_step_ns // 3_600_000_000_000
+    finally:
+        ds.close()
+
+    grib = extract_grib_meta(sample_gfs_grib)
+    v_at_first_step = sample_grib(
+        grib, lat=-26.0, lon=153.0, t=run_anchor + timedelta(hours=int(first_step_h))
+    )
+    # Sampling AT the run anchor (before first step) should equal the first step's
+    # value because frac is clamped to 0.0 (not negative extrapolation).
+    v_at_run_anchor = sample_grib(grib, lat=-26.0, lon=153.0, t=run_anchor)
+    for k in v_at_run_anchor:
+        if v_at_run_anchor[k] is not None and v_at_first_step.get(k) is not None:
+            assert abs(v_at_run_anchor[k] - v_at_first_step[k]) < 1e-6, (
+                f"clamped value {v_at_run_anchor[k]} != first-step value "
+                f"{v_at_first_step[k]} for {k}"
+            )

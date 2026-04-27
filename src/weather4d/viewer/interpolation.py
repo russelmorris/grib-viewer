@@ -22,6 +22,10 @@ def sample_grib(
     to match before interpolation.
 
     Trilinear interpolation is performed manually to avoid a scipy dependency.
+
+    The `t` parameter is an absolute UTC datetime. The file's internal
+    model-run base (``ds['time']``) is used as the time-axis origin; this
+    may differ from ``GribFile.run`` which is parsed from the filename.
     """
     ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
     try:
@@ -44,13 +48,24 @@ def sample_grib(
         out: dict[str, float] = {}
         for name in ds.data_vars:
             arr = ds[name].values  # shape: (step, lat, lon) typically
-            if arr.ndim != 3:
-                # scalar or 2-D field — skip or sel nearest
-                out[name] = float(arr.flat[0])
+            if arr.ndim == 3:
+                # (step, lat, lon) — trilinear interp
+                si0, si1, sf = _bracket(step_arr, step_target_ns)
+                lai0, lai1, laf = _bracket(lat_arr, lat)
+                loi0, loi1, lof = _bracket(lon_arr, lon_use)
+                out[name] = _trilinear(arr, si0, si1, sf, lai0, lai1, laf, loi0, loi1, lof)
+            elif arr.ndim == 2:
+                # (lat, lon) — single time step, bilinear interp
+                lai0, lai1, laf = _bracket(lat_arr, lat)
+                loi0, loi1, lof = _bracket(lon_arr, lon_use)
+                out[name] = _lerp(
+                    _lerp(float(arr[lai0, loi0]), float(arr[lai0, loi1]), lof),
+                    _lerp(float(arr[lai1, loi0]), float(arr[lai1, loi1]), lof),
+                    laf,
+                )
+            else:
+                # Scalar or unexpected shape — skip rather than return a misleading value
                 continue
-            value = _trilinear(arr, step_arr, lat_arr, lon_arr,
-                               step_target_ns, lat, lon_use)
-            out[name] = value
     finally:
         ds.close()
     return out
@@ -68,23 +83,27 @@ def _bracket(arr: np.ndarray, val: float) -> tuple[int, int, float]:
     lo, hi = idx - 1, idx
     denom = float(arr[hi]) - float(arr[lo])
     frac = (val - float(arr[lo])) / denom if denom != 0.0 else 0.0
+    frac = max(0.0, min(1.0, frac))
     return lo, hi, frac
 
 
 def _trilinear(
     arr: np.ndarray,
-    step_arr: np.ndarray,
-    lat_arr: np.ndarray,
-    lon_arr: np.ndarray,
-    step_val: float,
-    lat_val: float,
-    lon_val: float,
+    si0: int,
+    si1: int,
+    sf: float,
+    lai0: int,
+    lai1: int,
+    laf: float,
+    loi0: int,
+    loi1: int,
+    lof: float,
 ) -> float:
-    """Trilinear interpolation over a (step, lat, lon) array."""
-    si0, si1, sf = _bracket(step_arr, step_val)
-    lai0, lai1, laf = _bracket(lat_arr, lat_val)
-    loi0, loi1, lof = _bracket(lon_arr, lon_val)
+    """Trilinear interpolation over a (step, lat, lon) array.
 
+    Accepts pre-computed bracket indices and fractions from ``_bracket``
+    so callers can reuse them across multiple variables.
+    """
     def v(si: int, lai: int, loi: int) -> float:
         return float(arr[si, lai, loi])
 

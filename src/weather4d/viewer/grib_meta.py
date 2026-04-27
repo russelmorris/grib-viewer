@@ -197,7 +197,7 @@ def _extract_via_cfgrib(path: Path) -> GribFile:
         )
         # horizon + step from step coord
         if "step" in ds.coords:
-            steps = ds["step"].values
+            steps = np.atleast_1d(ds["step"].values.astype("int64"))
             horizon_h = int(steps.max() / 3_600_000_000_000)  # ns -> hours
             step_h = (
                 int((steps[1] - steps[0]) / 3_600_000_000_000) if len(steps) > 1 else 3
