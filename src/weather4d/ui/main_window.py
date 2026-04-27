@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame,
     QLabel,
     QMainWindow,
     QSplitter,
@@ -35,9 +34,7 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_map_placeholder(self) -> QWidget:
-        w = QFrame()
-        w.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QVBoxLayout(w)
-        layout.addWidget(QLabel("Map (T14 will replace this)"))
-        layout.addStretch()
-        return w
+        from .map_view import MapView
+
+        self.map_view = MapView()
+        return self.map_view

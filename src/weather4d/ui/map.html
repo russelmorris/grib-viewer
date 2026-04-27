@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>weather4d map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <style>html,body,#map{margin:0;height:100%;width:100%;}</style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script>
+    const map = L.map('map', { worldCopyJump: true }).setView([0, 0], 2);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    const drawn = new L.FeatureGroup().addTo(map);
+    let currentRect = null;
+
+    const draw = new L.Control.Draw({
+      draw: {
+        polygon: false, polyline: false, marker: false, circle: false, circlemarker: false,
+        rectangle: { shapeOptions: { color: '#1e88e5', weight: 1 } }
+      },
+      edit: { featureGroup: drawn, edit: false, remove: false }
+    });
+    map.addControl(draw);
+
+    let bridge = null;
+    new QWebChannel(qt.webChannelTransport, (channel) => { bridge = channel.objects.bridge; });
+
+    function publishBbox(rect) {
+      if (!bridge) return;
+      const b = rect.getBounds();
+      bridge.bbox_changed(b.getNorth(), b.getSouth(), b.getEast(), b.getWest());
+    }
+
+    map.on(L.Draw.Event.CREATED, (e) => {
+      drawn.clearLayers();
+      currentRect = e.layer;
+      drawn.addLayer(currentRect);
+      publishBbox(currentRect);
+    });
+
+    window.setBbox = (n, s, e, w) => {
+      drawn.clearLayers();
+      currentRect = L.rectangle([[s, w], [n, e]], { color: '#1e88e5', weight: 1 }).addTo(drawn);
+      map.fitBounds(currentRect.getBounds(), { padding: [20, 20] });
+    };
+  </script>
+</body>
+</html>
