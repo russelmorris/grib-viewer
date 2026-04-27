@@ -73,3 +73,11 @@ def test_clear_credentials_when_none_does_not_raise(memory_keyring: None) -> Non
     # Should be a no-op even if no creds were ever set.
     config.clear_cmems_credentials()
     assert config.get_cmems_credentials() is None
+
+
+def test_set_credentials_rejects_empty(memory_keyring: None) -> None:
+    with pytest.raises(ValueError, match="non-empty"):
+        config.set_cmems_credentials("", "pw")
+    with pytest.raises(ValueError, match="non-empty"):
+        config.set_cmems_credentials("user", "")
+    assert config.get_cmems_credentials() is None

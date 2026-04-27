@@ -16,7 +16,10 @@ _CMEMS_PASS_KEY = "cmems_password"
 
 
 def _config_path() -> Path:
-    return Path(platformdirs.user_config_dir("weather4d")) / "config.json"
+    # appauthor=False so Windows produces `AppData\Local\weather4d\config.json`
+    # instead of the double-nested `AppData\Local\weather4d\weather4d\config.json`
+    # (platformdirs defaults appauthor to the appname on Windows).
+    return Path(platformdirs.user_config_dir("weather4d", appauthor=False)) / "config.json"
 
 
 def default_download_dir() -> Path:
@@ -51,14 +54,20 @@ def save(cfg: Config) -> None:
 
 
 def get_cmems_credentials() -> tuple[str, str] | None:
+    """Return (username, password) if both are set to non-empty values, else None."""
     user = keyring.get_password(_KEYRING_SERVICE, _CMEMS_USER_KEY)
     pw = keyring.get_password(_KEYRING_SERVICE, _CMEMS_PASS_KEY)
-    if user and pw:
-        return user, pw
-    return None
+    # `is not None` rather than truthy so a partially-empty pair surfaces as
+    # "broken" rather than "missing" — but we still reject empty strings since
+    # the CMEMS API would reject them anyway.
+    if user is None or pw is None or not user or not pw:
+        return None
+    return user, pw
 
 
 def set_cmems_credentials(username: str, password: str) -> None:
+    if not username or not password:
+        raise ValueError("CMEMS username and password must both be non-empty")
     keyring.set_password(_KEYRING_SERVICE, _CMEMS_USER_KEY, username)
     keyring.set_password(_KEYRING_SERVICE, _CMEMS_PASS_KEY, password)
 
