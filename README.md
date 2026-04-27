@@ -17,3 +17,7 @@ uv run python -m weather4d
 - Unit + offline tests: `uv run pytest -m "not network and not credentials"`
 - Live network tests (hit real weather servers): `uv run pytest -m network`
 - CMEMS tests (need creds in keyring): `uv run pytest -m credentials`
+
+## ECMWF Open Data outputs
+
+The ECMWF Open Data free endpoint does not support server-side bbox. The downloader fetches the full global GRIB, slices it locally with `cfgrib`+`xarray`, and writes the sliced result as **NetCDF** (`.nc`) — the GRIB writer is not available in the Python ecosystem. NOAA outputs remain as `.grib2` per their respective servers.
