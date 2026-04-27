@@ -28,7 +28,9 @@ Load downloaded GRIB; render a chosen variable on the map; import a GPX route or
 - **Toggle: True Wind ↔ Apparent Wind** controls which directional value the arrows represent. AWA computed from boat speed (polar lookup along route) + heading + true wind vector
 - **Arrow colour by tack:** red for port-tack wind (wind on the port side of the route's bearing), green for starboard-tack — matching standard nav-light convention. A directly-on-the-nose arrow uses a neutral colour (yellow/white).
 - **Header readouts** show current values at the playhead: Wind, Gust, (later) Pressure, Temperature
-- **Vertical playhead** as a green dotted line; draggable to scrub the time axis; X axis shows date labels every day plus minor gridlines per timestep
+- **X-axis = full forecast horizon** (e.g. all 144 h of ECMWF or 384 h of GFS). The plot always shows the entire downloaded window so the user has full meteorological context.
+- **Two green vertical dotted lines mark the passage start and end** (departure time → ETA), highlighting the decision-relevant window inside the broader forecast. Times shown as labels at the top of each line (e.g. `14:05` and `08:59` over the line tops).
+- **Vertical playhead** as a separate green dotted line (lighter shade or different style than the passage bounds); draggable to scrub the time axis. Header readouts (Wind, Gust, Pressure, Temperature) update to the playhead's timestamp. X axis shows date labels every day plus minor gridlines per timestep.
 
 ### Phase 3 — Polars + routing analysis
 Ingest CSV polars (combined + per-sail). Compute and plot:
