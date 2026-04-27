@@ -44,3 +44,23 @@ def test_combine_known_outremer_cell(seeds_dir: Path) -> None:
 def test_combine_empty_raises() -> None:
     with pytest.raises(ValueError, match="empty"):
         combine_sails({})
+
+
+def test_combine_single_sail_warns(seeds_dir: Path) -> None:
+    sails = parse_w4d(seeds_dir / "outremer 55.w4d")
+    one_sail = {"jib": sails["jib"]}
+    with pytest.warns(UserWarning, match="only one sail"):
+        combined, winner = combine_sails(one_sail)
+    assert combined.matrix == sails["jib"].matrix
+    assert all(cell == "jib" for row in winner for cell in row)
+
+
+def test_axis_mismatch_message_names_axis() -> None:
+    a = Polar(twa_axis=(0.0, 30.0), tws_axis=(0.0, 10.0), matrix=((0.0, 1.0), (0.0, 5.0)))
+    b = Polar(twa_axis=(0.0, 45.0), tws_axis=(0.0, 10.0), matrix=((0.0, 1.0), (0.0, 5.0)))
+    with pytest.raises(ValueError, match="twa_axis mismatch"):
+        combine_sails({"jib": a, "spin": b})
+
+    c = Polar(twa_axis=(0.0, 30.0), tws_axis=(0.0, 12.0), matrix=((0.0, 1.0), (0.0, 5.0)))
+    with pytest.raises(ValueError, match="tws_axis mismatch"):
+        combine_sails({"jib": a, "spin": c})
