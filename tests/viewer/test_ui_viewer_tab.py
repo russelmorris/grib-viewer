@@ -25,6 +25,22 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield
 
 
+@pytest.fixture()
+def no_worker(monkeypatch: pytest.MonkeyPatch):
+    """Replace the background worker with a no-op so tests don't crash the
+    process via cfgrib/matplotlib in a non-main thread (segfault risk on Windows
+    with offscreen Qt)."""
+    import weather4d.ui.viewer.viewer_tab as vt_mod
+
+    class _NullWorker(vt_mod._RefreshWorker):
+        def start(self) -> None:  # noqa: D401
+            # Emit nothing — tests that need the worker result handle it manually.
+            pass
+
+    monkeypatch.setattr(vt_mod, "_RefreshWorker", _NullWorker)
+    yield
+
+
 def test_tab_instantiates(qt_app) -> None:
     tab = ViewerTab()
     assert tab.library_panel is not None
@@ -43,7 +59,7 @@ def test_tab_loads_predictwind_sample(qt_app, predictwind_dir: Path) -> None:
 
 
 def test_tab_selecting_full_set_renders_instruments(
-    qt_app, predictwind_dir: Path
+    qt_app, predictwind_dir: Path, no_worker: None
 ) -> None:
     tab = ViewerTab()
     tab.library_panel.add_folder(predictwind_dir)
@@ -52,6 +68,8 @@ def test_tab_selecting_full_set_renders_instruments(
     tab.chooser_row.waves_combo.setCurrentIndex(1)
     tab.chooser_row.route_combo.setCurrentIndex(1)
     tab._refresh_from_selection()
+
+    # _refresh_instruments is synchronous; instrument strip is already updated.
     text = tab.instrument_strip.dump_text()
     assert "TWS" in text
     # If selection was complete, TWS should be a number not a dash

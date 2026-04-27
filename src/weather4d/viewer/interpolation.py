@@ -11,6 +11,72 @@ from .types import GribFile, InterpolatedWaypoint, RouteFile, Waypoint
 from .wind_math import bsp_from_leg
 
 
+def batch_sample_grib(
+    grib: GribFile, points: list[tuple[float, float, datetime]]
+) -> list[dict[str, float]]:
+    """Open the GRIB once, sample at every (lat, lon, t) point, close.
+
+    Returns a list of dicts {shortName: float} aligned with ``points``.
+    Replaces N calls to ``sample_grib`` with a single open/close cycle —
+    large perf win when sampling a route across the whole forecast horizon.
+
+    Implementation mirrors the per-call ``sample_grib`` path:
+    - Opens the dataset once with cfgrib (indexpath="" to suppress sidecar)
+    - Caches the lat/lon/step arrays + time-axis values once
+    - For each (lat, lon, t): brackets + interpolates into the cached arrays
+    - Returns list of dicts aligned with ``points``
+    """
+    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    try:
+        lon_arr = ds["longitude"].values.astype("float64")
+        lat_arr = ds["latitude"].values.astype("float64")
+
+        base_np = ds["time"].values
+        base_s = int(np.datetime64(base_np, "s").astype("int64"))
+
+        # Pre-compute step axis (int64 nanoseconds) once.
+        has_step = "step" in ds.coords
+        step_arr: np.ndarray | None = None
+        if has_step:
+            step_arr = ds["step"].values.astype("int64")
+
+        # Cache raw numpy arrays for each data variable once.
+        cached: dict[str, np.ndarray] = {
+            name: ds[name].values for name in ds.data_vars
+        }
+
+        results: list[dict[str, float]] = []
+        for lat, lon_in, t in points:
+            lon_use = lon_in
+            if lon_arr.min() >= 0 and lon_in < 0:
+                lon_use = lon_in + 360.0
+
+            t_s = int(t.timestamp())
+            step_target_ns = (t_s - base_s) * 10**9
+
+            lai0, lai1, laf = _bracket(lat_arr, lat)
+            loi0, loi1, lof = _bracket(lon_arr, lon_use)
+
+            out: dict[str, float] = {}
+            for name, arr in cached.items():
+                if arr.ndim == 3 and step_arr is not None:
+                    si0, si1, sf = _bracket(step_arr, step_target_ns)
+                    out[name] = _trilinear(
+                        arr, si0, si1, sf, lai0, lai1, laf, loi0, loi1, lof
+                    )
+                elif arr.ndim == 2:
+                    out[name] = _lerp(
+                        _lerp(float(arr[lai0, loi0]), float(arr[lai0, loi1]), lof),
+                        _lerp(float(arr[lai1, loi0]), float(arr[lai1, loi1]), lof),
+                        laf,
+                    )
+                # scalar / unexpected shape: skip (matches sample_grib behaviour)
+            results.append(out)
+    finally:
+        ds.close()
+    return results
+
+
 def sample_grib(
     grib: GribFile, *, lat: float, lon: float, t: datetime
 ) -> dict[str, float]:

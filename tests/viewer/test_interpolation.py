@@ -7,6 +7,7 @@ import pytest
 from weather4d.viewer.gpx_io import parse_route
 from weather4d.viewer.grib_meta import extract_grib_meta
 from weather4d.viewer.interpolation import (
+    batch_sample_grib,
     interpolate_route,
     sample_grib,
 )
@@ -146,3 +147,44 @@ def test_sample_grib_at_run_time_does_not_extrapolate(sample_gfs_grib: Path) -> 
                 f"clamped value {v_at_run_anchor[k]} != first-step value "
                 f"{v_at_first_step[k]} for {k}"
             )
+
+
+def test_batch_sample_grib_matches_individual_calls(sample_gfs_grib: Path) -> None:
+    """batch_sample_grib must produce identical results to N calls to sample_grib."""
+    grib = extract_grib_meta(sample_gfs_grib)
+    points = [
+        (-26.0, 153.0, grib.run + timedelta(hours=h))
+        for h in (3, 6, 12, 24, 48)
+    ]
+    batched = batch_sample_grib(grib, points)
+    individual = [sample_grib(grib, lat=la, lon=lo, t=t) for la, lo, t in points]
+    assert len(batched) == len(individual)
+    for b, i in zip(batched, individual, strict=True):
+        assert set(b.keys()) == set(i.keys())
+        for k in b:
+            assert b[k] == pytest.approx(i[k], rel=1e-9), (
+                f"mismatch on {k}: batch={b[k]}, single={i[k]}"
+            )
+
+
+def test_batch_sample_grib_is_faster(sample_gfs_grib: Path) -> None:
+    """20 individual sample_grib calls vs 1 batch — batch should be at least 3x faster."""
+    import time
+
+    grib = extract_grib_meta(sample_gfs_grib)
+    points = [(-26.0, 153.0, grib.run + timedelta(hours=h * 3)) for h in range(20)]
+
+    t0 = time.perf_counter()
+    [sample_grib(grib, lat=la, lon=lo, t=t) for la, lo, t in points]
+    dt_individual = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    batch_sample_grib(grib, points)
+    dt_batch = time.perf_counter() - t0
+
+    speedup = dt_individual / max(dt_batch, 1e-6)
+    print(
+        f"\nbatch speedup: {speedup:.1f}x "
+        f"({dt_individual * 1000:.0f}ms vs {dt_batch * 1000:.0f}ms)"
+    )
+    assert speedup >= 3.0, f"expected at least 3x speedup, got {speedup:.1f}x"
