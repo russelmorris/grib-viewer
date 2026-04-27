@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>weather4d viewer map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>html,body,#map{margin:0;height:100%;width:100%;background:#eef;}</style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script>
+    const map = L.map('map', { worldCopyJump: true }).setView([0, 0], 2);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    // Named imageOverlay slots — clearLayer + setLayer keyed by name.
+    const overlays = {};
+
+    window.setOverlay = (name, url, south, west, north, east) => {
+      if (overlays[name]) { map.removeLayer(overlays[name]); }
+      overlays[name] = L.imageOverlay(url, [[south, west], [north, east]], {opacity: 1});
+      overlays[name].addTo(map);
+    };
+
+    window.clearOverlay = (name) => {
+      if (overlays[name]) { map.removeLayer(overlays[name]); delete overlays[name]; }
+    };
+
+    window.clearAllOverlays = () => {
+      for (const name of Object.keys(overlays)) {
+        map.removeLayer(overlays[name]);
+        delete overlays[name];
+      }
+    };
+
+    let routeLine = null;
+    let boatMarker = null;
+    window.setRoute = (latlngs) => {
+      if (routeLine) { map.removeLayer(routeLine); }
+      routeLine = L.polyline(latlngs, { color: '#1e88e5', weight: 3 }).addTo(map);
+      map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+    };
+
+    window.setBoat = (lat, lon, cog_deg) => {
+      if (boatMarker) { map.removeLayer(boatMarker); }
+      const icon = L.divIcon({
+        className: 'boat-icon',
+        html: `<div style="transform: rotate(${cog_deg}deg); font-size: 20px;">▲</div>`,
+        iconSize: [20, 20], iconAnchor: [10, 10],
+      });
+      boatMarker = L.marker([lat, lon], { icon }).addTo(map);
+    };
+  </script>
+</body>
+</html>

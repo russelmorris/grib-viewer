@@ -1,0 +1,1 @@
+"""Viewer-tab Qt widgets."""
