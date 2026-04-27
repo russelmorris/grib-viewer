@@ -112,6 +112,8 @@ def _int_if_whole(v: float) -> float | int:
 
 def convert_w4d_file(src: Path, dst_dir: Path) -> None:
     """Read a .w4d, write per-sail + combined + winner CSVs into dst_dir."""
+    # Lazy import: combine.py imports Polar from this module; a top-level
+    # import here would create a partially-initialised module cycle.
     from .combine import combine_sails
 
     sails = parse_w4d(src)
