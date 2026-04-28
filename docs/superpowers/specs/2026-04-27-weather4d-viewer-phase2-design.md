@@ -1,9 +1,20 @@
 # Weather4D Viewer — Phase 2 Design Spec
 
-**Status:** Approved (brainstorm)
-**Date:** 2026-04-27
+**Status:** v0.2.0 shipped + Phase 2.1 in progress
+**Date:** 2026-04-27 (Phase 2.1 follow-ups 2026-04-28)
 **Owner:** ryan@altarecapital.com.au
 **Builds on:** `docs/superpowers/specs/2026-04-27-weather4d-grib-design.md` (Phase 1 — downloader)
+
+## Phase 2.1 changelog (post-MVP refinements)
+
+After shipping `v0.2.0`, the user supplied a polished HTML/SVG wind chart (`preditcWind/route_wind_chart.html`) as the design target for the time-series surface. Phase 2.1 absorbs those refinements:
+
+- **Wind chart rebuild** — replaced the pyqtgraph TimeSeriesDash with the user-supplied HTML/SVG chart embedded in `QWebEngineView`, fed live data via `QWebChannel`. Adds True/Apparent arrow toggle, color-banded direction indicators, internal hover crosshair with readout panel, SOG line, file-format flexibility.
+- **Hover sync** — JS hover events flow back to Python via `QWebChannel.notifyHover(ts_ms)`, driving the Qt instrument strip + map boat marker. Hover handler reads from a cached payload (zero cfgrib calls per frame) so cursor tracking is sub-millisecond.
+- **Batch GRIB sampling** — new `batch_sample_grib` opens the GRIB once, samples N points; 20× speedup over per-call. Critical because the chart payload samples ~88 timesteps per refresh.
+- **Vertical chart sizing** — chart claims its natural ~800 px space via `setMinimumHeight` + a vertical `QSplitter` between chart and map; `QScrollArea` fallback when the window is short.
+- **Precip + CAPE series** — added as togglable chart series (precip = faded bars hugging the bottom 15% of the plot area; CAPE = orange line on a secondary right Y axis).
+- **Map raster overlays disabled** — see "Known issue" in the Phase 2 plan: eccodes/matplotlib process-state pollution causes a hard process exit on repeated renders. Workarounds documented; not blocking the chart-driven workflow.
 
 ## Purpose
 

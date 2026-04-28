@@ -3252,21 +3252,38 @@ git tag -l v0.2.0 -n10
 
 ---
 
-## Phase 2.1 follow-ups (deliberately deferred from this plan)
+## Phase 2.1 status (post-`v0.2.0` follow-ups)
 
-Honest tracking of spec features the v0.2.0 MVP does **not** include. Each is a follow-up PR the user can prioritise after using the MVP and seeing what they actually need.
-
-| Spec feature | This plan ships | Deferred |
+| Spec feature | v0.2.0 (Phase 2 MVP) | Phase 2.1 status |
 |---|---|---|
-| Wind/gust line chart | ✓ | — |
-| Direction arrows above wind chart (true/apparent toggle, tack colors) | — | Phase 2.1 — adds ~80 lines to TimeSeriesDash |
-| Wave height / AWA / BSP / precip-bar / CAPE / pressure toggleable charts | — (only wind/gust) | Phase 2.1 — each chart ~30 lines |
-| Map layer toggles (`L.control.layers` UI) | — (always shows pressure + wind + precip) | Phase 2.1 — JS in viewer_map.html + a small Python panel |
-| Multi-stack scalar heatmap selection (precip + CAPE + Hs concurrently) | — (only precip rendered by default) | Phase 2.1 — extend `_refresh_map_overlays` with state, add UI toggles |
-| Current arrows (vector overlay from CMEMS u/v) | — (no `render_current_arrows` function) | Phase 2.1 — mirror `render_wind_barbs` for currents |
-| Drag-and-drop file ingestion (drop `.grb`/`.gpx` onto window) | — (only "Add folder" button) | Phase 2.1 — accept `dragEnterEvent` / `dropEvent` on the LibraryPanel |
-| Watchdog file watcher (live updates when Phase 1 writes new files) | — (only scan-on-add) | Phase 2.1 — wire `watchdog.observers.Observer` into Library |
-| Per-leg BSP-colored route polyline | — (single blue color) | Phase 2.1 — extend `set_route` to accept per-leg colors |
+| Wind/gust line chart | ✓ | ✓ — replaced pyqtgraph dash with HTML/SVG `WindChart` (`commit e185c89`) |
+| Direction arrows above wind chart (true/apparent toggle, tack colors) | — | ✓ — shipped in HTML chart with True/Apparent toggle (`e185c89`) |
+| SOG line on chart | — | ✓ — yellow line in chart (`e185c89`) |
+| Hover crosshair + readout panel | — (Qt-side strip only) | ✓ — chart-internal hover panel + sync to Qt instrument strip + boat marker (`6612309`, `23588d9`) |
+| Precip-bar series (toggle) | — | ✓ — faded blue bars hugging chart bottom (`68cc9d0`) |
+| CAPE line (toggle, secondary right Y axis) | — | ✓ — orange line on right axis (`68cc9d0`) |
+| Bigger chart (~700px tall) | — (~150px stretch) | ✓ — vertical splitter; min 800px, default 840 (`7fdfdc7`, `68cc9d0`) |
+| Wave height / AWA / BSP / pressure toggleable lines | — | Deferred — pattern is now established (precip/CAPE), each new line = ~30 lines |
+| Map layer toggles (`L.control.layers` UI) | — | Deferred — see "Known issue" below |
+| Multi-stack scalar heatmap selection on map | — | Deferred — see "Known issue" below |
+| Current arrows (vector overlay from CMEMS u/v) | — | Deferred |
+| Drag-and-drop file ingestion (drop files onto window) | — (only "Add folder" button) | Deferred |
+| Watchdog file watcher (live updates) | — (only scan-on-add) | Deferred |
+| Per-leg BSP-colored route polyline | — (single blue) | Deferred |
+
+### Known issue (Phase 2.1, blocking re-enable of map field overlays)
+
+The map raster overlays (`render_wind_barbs`, `render_pressure_isobars`, `render_scalar_heatmap`) are **currently disabled** in `viewer_tab.py`. Symptom: app hard-crashes (silent process exit, no Python traceback even with `faulthandler`) when the second or third chooser change triggers re-rendering of all 3 PNGs.
+
+Root cause hypothesis: eccodes (cfgrib's C backend) has process-global state that interacts badly with matplotlib's repeated `xr.open_dataset` calls within the same session. `batch_sample_grib` (used by the chart payload build) opens the file ONCE per refresh; the raster renderers each open + close again, multiplying the eccodes state churn.
+
+Three viable fixes for a future task:
+
+1. **Subprocess worker for rendering** — spawn a child Python process that does cfgrib + matplotlib, writes PNG to disk, parent reads it. eccodes state is per-process, so it can't pollute the parent. Robust but adds IPC complexity.
+2. **Single-open shared dataset** — open the GRIB once via `batch_sample_grib`'s pattern, pass the already-loaded `xarray.Dataset` (or pre-extracted numpy arrays) into the matplotlib renderers so they don't re-touch cfgrib.
+3. **Pre-render at download time** — emit PNG tiles when the downloader writes the GRIB; viewer just displays them.
+
+Recommend (2) first as least invasive; if cross-renderer state pollution remains, fall back to (1).
 
 ## Out of scope (Phase 3+)
 
