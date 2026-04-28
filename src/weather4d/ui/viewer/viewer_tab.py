@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...viewer.instruments import compute_instruments
+from ...viewer.instruments import Instruments, compute_instruments
+from ...viewer.wind_math import true_to_apparent
 from ...viewer.interpolation import (
     batch_sample_grib,
     interpolate_route,
@@ -199,6 +200,9 @@ class ViewerTab(QWidget):
             weather=None, waves_currents=None, route=None,
             playhead_time=datetime.now(UTC),
         )
+        # Cache of the last chart payload so hover lookups don't re-open the
+        # GRIB. Populated each time _refresh_from_selection completes.
+        self._cached_points: list[dict] = []
 
         self.library_panel = LibraryPanel()
         self.library_panel.setMaximumWidth(280)
@@ -290,6 +294,10 @@ class ViewerTab(QWidget):
                 n = len(payload.get("points", []))
                 log.info("refresh: pushing payload to chart (%d points)", n)
                 self.wind_chart.set_data(payload)
+                # Cache for fast hover lookups (avoids GRIB re-open per frame)
+                self._cached_points = payload["points"]
+            else:
+                self._cached_points = []
             # Map raster overlays disabled while diagnosing the eccodes crash.
             # Chart is the primary surface; route polyline + boat marker still
             # render via Leaflet directly. Re-enable once the crash root cause
@@ -315,21 +323,54 @@ class ViewerTab(QWidget):
         self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
 
     def _on_chart_hover(self, ts_ms: int) -> None:
-        """Handler for the WindChart hover signal — keeps the InstrumentStrip
-        and map boat marker in sync with the cursor on the chart."""
-        t = datetime.fromtimestamp(ts_ms / 1000, tz=UTC)
+        """Hover handler — fast path, NO cfgrib calls per frame.
+
+        The chart payload (built once per chooser change) already contains
+        TWS/TWD/BSP/COG/lat/lon for every timestep. On hover we just look up
+        the matching cached point by ts_ms and convert to an Instruments
+        record for the strip + boat marker. Mouse-move latency drops from
+        ~50–100 ms (per-frame GRIB open) to <1 ms (dict lookup + format).
+        """
+        if not self._cached_points:
+            return
+        # Find the cached point with the closest ts_ms (binary-style nearest).
+        # Linear scan is fine — payloads are typically <200 points.
+        idx = min(
+            range(len(self._cached_points)),
+            key=lambda i: abs(self._cached_points[i]["ts_ms"] - ts_ms),
+        )
+        p = self._cached_points[idx]
+        # Outside the passage window the cached point has sog=None and
+        # in_passage=False; skip the strip update (BSP/AWA aren't meaningful)
+        # but still move the playhead state.
+        t = datetime.fromtimestamp(p["ts_ms"] / 1000, tz=UTC)
         self._selection.playhead_time = t
-        sel = self._selection
-        if sel.weather is None or sel.route is None:
-            return
-        if t < sel.route.departure or t > sel.route.eta:
+        if not p.get("in_passage"):
             self.instrument_strip.clear()
             return
-        try:
-            inst = compute_instruments(sel, t)
-        except Exception as e:
-            log.warning("compute_instruments failed in hover: %s", e)
-            self.instrument_strip.clear()
-            return
+        # Re-derive AWS/AWA from the cached TWS/TWD/SOG/COG (same formula
+        # as compute_instruments, but in-process — no GRIB open).
+        inst = self._instruments_from_cached_point(p)
         self.instrument_strip.update(inst)
         self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
+
+    def _instruments_from_cached_point(self, p: dict) -> Instruments:
+        """Build an Instruments record from a cached chart payload point."""
+        tws = float(p["tws"])
+        twd = float(p["twd"])
+        bsp = float(p["sog"]) if p.get("sog") is not None else 0.0
+        cog = float(p["brg"])
+        aws, awa_signed = true_to_apparent(tws=tws, twd=twd, bsp=bsp, cog=cog)
+        return Instruments(
+            tws=tws,
+            twd=twd,
+            aws=aws,
+            awa=abs(awa_signed),
+            tack="P" if awa_signed < 0 else "S",
+            bsp=bsp,
+            hs=None,  # cached payload doesn't include waves yet
+            precip=None,
+            cape=None,
+            pos=(float(p["lat"]), float(p["lon"])),
+            cog=cog,
+        )
