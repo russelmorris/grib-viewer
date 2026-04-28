@@ -1,0 +1,424 @@
+<?xml version="1.0"?>
+<gpx version="1.1" creator="PredictWind Offshore - https://www.predictwind.com" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:exp="http://www.expeditionmarine.com/xmlschemas" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd http://www.expeditionmarine.com/xmlschemas http://www.expeditionmarine.com/xmlschemas/GpxExtensions.xsd" xmlns="http://www.topografix.com/GPX/1/1">
+    <rte>
+        <name>GFS</name>
+        <desc></desc>
+        <src>GFS</src>
+        <extensions>
+            <exp:model>GFS</exp:model>
+        </extensions>
+        <rtept lat="-26.15979" lon="153.23733">
+            <name>20260502-0151-TWS11.6-TWD171-TWA34S-Pres1017</name>
+            <extensions>
+                <exp:brg>137</exp:brg>
+                <exp:twd>171</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-26.37344" lon="153.46339">
+            <name>20260502-0425-TWS9.8-TWD162-TWA22S-Pres1016</name>
+            <extensions>
+                <exp:brg>140</exp:brg>
+                <exp:twd>162</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-26.66465" lon="153.73236">
+            <name>20260502-0721-TWS6.8-TWD143-TWA-6P-Pres1016</name>
+            <extensions>
+                <exp:brg>149</exp:brg>
+                <exp:twd>143</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-26.91193" lon="153.89613">
+            <name>20260502-0933-TWS5.4-TWD129-TWA-24P-Pres1017</name>
+            <extensions>
+                <exp:brg>154</exp:brg>
+                <exp:twd>129</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-27.22212" lon="154.06773">
+            <name>20260502-1227-TWS5.6-TWD59-TWA-85P-Pres1017</name>
+            <extensions>
+                <exp:brg>144</exp:brg>
+                <exp:twd>59</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-27.53746" lon="154.32308">
+            <name>20260502-1604-TWS6.5-TWD9-TWA-138P-Pres1016</name>
+            <extensions>
+                <exp:brg>147</exp:brg>
+                <exp:twd>9</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-27.83816" lon="154.54338">
+            <name>20260502-1917-TWS5.9-TWD347-TWA-142P-Pres1016</name>
+            <extensions>
+                <exp:brg>129</exp:brg>
+                <exp:twd>347</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.05696" lon="154.85317">
+            <name>20260502-2213-TWS6.8-TWD345-TWA-130P-Pres1018</name>
+            <extensions>
+                <exp:brg>115</exp:brg>
+                <exp:twd>345</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.13017" lon="155.0285">
+            <name>20260502-2338-TWS7.4-TWD349-TWA-114P-Pres1018</name>
+            <extensions>
+                <exp:brg>103</exp:brg>
+                <exp:twd>349</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.18438" lon="155.30117">
+            <name>20260503-0134-TWS7.2-TWD345-TWA-127P-Pres1017</name>
+            <extensions>
+                <exp:brg>112</exp:brg>
+                <exp:twd>345</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.35057" lon="155.77062">
+            <name>20260503-0501-TWS6.8-TWD348-TWA178S-Pres1016</name>
+            <extensions>
+                <exp:brg>170</exp:brg>
+                <exp:twd>348</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.74266" lon="155.85272">
+            <name>20260503-0812-TWS8.6-TWD5-TWA-129P-Pres1016</name>
+            <extensions>
+                <exp:brg>133</exp:brg>
+                <exp:twd>5</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-28.98559" lon="156.14891">
+            <name>20260503-1110-TWS10.6-TWD10-TWA-148P-Pres1016</name>
+            <extensions>
+                <exp:brg>157</exp:brg>
+                <exp:twd>10</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-29.35869" lon="156.32835">
+            <name>20260503-1505-TWS13.2-TWD0-TWA-151P-Pres1016</name>
+            <extensions>
+                <exp:brg>151</exp:brg>
+                <exp:twd>0</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-29.7223" lon="156.55647">
+            <name>20260503-1934-TWS11.8-TWD349-TWA-138P-Pres1016</name>
+            <extensions>
+                <exp:brg>127</exp:brg>
+                <exp:twd>349</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-29.92904" lon="156.87309">
+            <name>20260503-2212-TWS11.3-TWD351-TWA-136P-Pres1017</name>
+            <extensions>
+                <exp:brg>127</exp:brg>
+                <exp:twd>351</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-30.13578" lon="157.18969">
+            <name>20260504-0045-TWS11.3-TWD350-TWA-133P-Pres1017</name>
+            <extensions>
+                <exp:brg>123</exp:brg>
+                <exp:twd>350</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-30.50098" lon="157.85015">
+            <name>20260504-0536-TWS11.0-TWD353-TWA-137P-Pres1016</name>
+            <extensions>
+                <exp:brg>130</exp:brg>
+                <exp:twd>353</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-30.78784" lon="158.25154">
+            <name>20260504-0848-TWS12.2-TWD359-TWA-131P-Pres1017</name>
+            <extensions>
+                <exp:brg>130</exp:brg>
+                <exp:twd>359</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.0747" lon="158.65292">
+            <name>20260504-1227-TWS14.0-TWD356-TWA-120P-Pres1017</name>
+            <extensions>
+                <exp:brg>116</exp:brg>
+                <exp:twd>356</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.2211" lon="159.00357">
+            <name>20260504-1501-TWS16.1-TWD354-TWA-119P-Pres1016</name>
+            <extensions>
+                <exp:brg>113</exp:brg>
+                <exp:twd>354</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.32616" lon="159.29089">
+            <name>20260504-1659-TWS15.9-TWD351-TWA-122P-Pres1016</name>
+            <extensions>
+                <exp:brg>113</exp:brg>
+                <exp:twd>351</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.43122" lon="159.57821">
+            <name>20260504-1901-TWS15.4-TWD344-TWA-116P-Pres1016</name>
+            <extensions>
+                <exp:brg>101</exp:brg>
+                <exp:twd>344</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.51294" lon="160.09532">
+            <name>20260504-2146-TWS14.2-TWD341-TWA-119P-Pres1017</name>
+            <extensions>
+                <exp:brg>101</exp:brg>
+                <exp:twd>341</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.59466" lon="160.61241">
+            <name>20260505-0027-TWS14.2-TWD335-TWA-125P-Pres1017</name>
+            <extensions>
+                <exp:brg>101</exp:brg>
+                <exp:twd>335</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.67639" lon="161.12951">
+            <name>20260505-0307-TWS16.2-TWD339-TWA-122P-Pres1016</name>
+            <extensions>
+                <exp:brg>101</exp:brg>
+                <exp:twd>339</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.75811" lon="161.64662">
+            <name>20260505-0541-TWS16.3-TWD339-TWA-124P-Pres1016</name>
+            <extensions>
+                <exp:brg>103</exp:brg>
+                <exp:twd>339</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.85678" lon="162.1686">
+            <name>20260505-0831-TWS18.1-TWD344-TWA-119P-Pres1017</name>
+            <extensions>
+                <exp:brg>103</exp:brg>
+                <exp:twd>344</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-31.95545" lon="162.69058">
+            <name>20260505-1158-TWS18.8-TWD351-TWA-112P-Pres1017</name>
+            <extensions>
+                <exp:brg>103</exp:brg>
+                <exp:twd>351</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.054119" lon="163.21257">
+            <name>20260505-1536-TWS19.6-TWD352-TWA-117P-Pres1016</name>
+            <extensions>
+                <exp:brg>109</exp:brg>
+                <exp:twd>352</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.18154" lon="163.66056">
+            <name>20260505-1832-TWS18.4-TWD336-TWA-118P-Pres1016</name>
+            <extensions>
+                <exp:brg>94</exp:brg>
+                <exp:twd>336</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.21242" lon="164.16302">
+            <name>20260505-2108-TWS17.5-TWD330-TWA-124P-Pres1017</name>
+            <extensions>
+                <exp:brg>94</exp:brg>
+                <exp:twd>330</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.243299" lon="164.66549">
+            <name>20260505-2342-TWS17.6-TWD318-TWA-131P-Pres1017</name>
+            <extensions>
+                <exp:brg>89</exp:brg>
+                <exp:twd>318</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.23225" lon="165.16271">
+            <name>20260506-0214-TWS15.7-TWD319-TWA-130P-Pres1016</name>
+            <extensions>
+                <exp:brg>89</exp:brg>
+                <exp:twd>319</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.22119" lon="165.65995">
+            <name>20260506-0448-TWS14.7-TWD323-TWA-126P-Pres1016</name>
+            <extensions>
+                <exp:brg>89</exp:brg>
+                <exp:twd>323</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.21014" lon="166.15719">
+            <name>20260506-0724-TWS13.9-TWD332-TWA-132P-Pres1016</name>
+            <extensions>
+                <exp:brg>105</exp:brg>
+                <exp:twd>332</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.27899" lon="166.46493">
+            <name>20260506-0940-TWS14.1-TWD335-TWA-130P-Pres1016</name>
+            <extensions>
+                <exp:brg>105</exp:brg>
+                <exp:twd>335</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.34785" lon="166.77267">
+            <name>20260506-1144-TWS16.6-TWD343-TWA-122P-Pres1016</name>
+            <extensions>
+                <exp:brg>105</exp:brg>
+                <exp:twd>343</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.4167" lon="167.08041">
+            <name>20260506-1344-TWS9.5-TWD353-TWA-113P-Pres1023</name>
+            <extensions>
+                <exp:brg>107</exp:brg>
+                <exp:twd>353</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.54927" lon="167.61216">
+            <name>20260506-1831-TWS9.6-TWD360-TWA-107P-Pres1021</name>
+            <extensions>
+                <exp:brg>107</exp:brg>
+                <exp:twd>360</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.640079" lon="167.9725">
+            <name>20260506-2051-TWS9.4-TWD354-TWA-112P-Pres1022</name>
+            <extensions>
+                <exp:brg>107</exp:brg>
+                <exp:twd>354</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.7309" lon="168.33285">
+            <name>20260506-2311-TWS9.5-TWD357-TWA-114P-Pres1023</name>
+            <extensions>
+                <exp:brg>111</exp:brg>
+                <exp:twd>357</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.82389" lon="168.62698">
+            <name>20260507-0107-TWS10.0-TWD352-TWA-125P-Pres1023</name>
+            <extensions>
+                <exp:brg>117</exp:brg>
+                <exp:twd>352</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.97029" lon="168.97763">
+            <name>20260507-0330-TWS10.3-TWD338-TWA-119P-Pres1022</name>
+            <extensions>
+                <exp:brg>97</exp:brg>
+                <exp:twd>338</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.005519" lon="169.34765">
+            <name>20260507-0552-TWS8.9-TWD329-TWA-114P-Pres1021</name>
+            <extensions>
+                <exp:brg>82</exp:brg>
+                <exp:twd>329</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-32.9727" lon="169.62611">
+            <name>20260507-0803-TWS7.9-TWD329-TWA-127P-Pres1022</name>
+            <extensions>
+                <exp:brg>96</exp:brg>
+                <exp:twd>329</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.01136" lon="170.05198">
+            <name>20260507-1133-TWS7.9-TWD331-TWA-125P-Pres1022</name>
+            <extensions>
+                <exp:brg>96</exp:brg>
+                <exp:twd>331</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.05002" lon="170.47784">
+            <name>20260507-1503-TWS6.8-TWD331-TWA-126P-Pres1022</name>
+            <extensions>
+                <exp:brg>96</exp:brg>
+                <exp:twd>331</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.088679" lon="170.90371">
+            <name>20260507-1832-TWS6.1-TWD319-TWA-158P-Pres1021</name>
+            <extensions>
+                <exp:brg>117</exp:brg>
+                <exp:twd>319</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.176519" lon="171.1141">
+            <name>20260507-2027-TWS5.4-TWD321-TWA-127P-Pres1021</name>
+            <extensions>
+                <exp:brg>88</exp:brg>
+                <exp:twd>321</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.17217" lon="171.24652">
+            <name>20260507-2131-TWS5.0-TWD324-TWA-158P-Pres1021</name>
+            <extensions>
+                <exp:brg>122</exp:brg>
+                <exp:twd>324</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.313429" lon="171.51342">
+            <name>20260507-2356-TWS3.7-TWD332-TWA-163P-Pres1022</name>
+            <extensions>
+                <exp:brg>135</exp:brg>
+                <exp:twd>332</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.60978" lon="171.86613">
+            <name>20260508-0325-TWS3.3-TWD287-TWA148S-Pres1021</name>
+            <extensions>
+                <exp:brg>139</exp:brg>
+                <exp:twd>287</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-33.93027" lon="172.20523">
+            <name>20260508-0652-TWS4.3-TWD234-TWA93S-Pres1020</name>
+            <extensions>
+                <exp:brg>142</exp:brg>
+                <exp:twd>234</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-34.12928" lon="172.39622">
+            <name>20260508-0932-TWS4.4-TWD181-TWA79S-Pres1021</name>
+            <extensions>
+                <exp:brg>102</exp:brg>
+                <exp:twd>181</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-34.22565" lon="172.94839">
+            <name>20260508-1356-TWS5.8-TWD163-TWA60S-Pres1020</name>
+            <extensions>
+                <exp:brg>102</exp:brg>
+                <exp:twd>163</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-34.32201" lon="173.50054">
+            <name>20260508-1821-TWS9.1-TWD151-TWA17S-Pres1020</name>
+            <extensions>
+                <exp:brg>134</exp:brg>
+                <exp:twd>151</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-34.633" lon="173.88832">
+            <name>20260508-2152-TWS9.7-TWD149-TWA15S-Pres1021</name>
+            <extensions>
+                <exp:brg>134</exp:brg>
+                <exp:twd>149</exp:twd>
+            </extensions>
+        </rtept>
+        <rtept lat="-34.944" lon="174.27609">
+            <name>20260509-0124-TWS8.6-TWD161-TWA161S-Pres1022</name>
+            <extensions>
+                <exp:brg>0</exp:brg>
+                <exp:twd>161</exp:twd>
+            </extensions>
+        </rtept>
+    </rte>
+</gpx>

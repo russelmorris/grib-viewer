@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Route Wind & Speed</title>
+<style>
+  :root {
+    --bg: #0a1422;
+    --bg2: #0f1d33;
+    --panel: #14243d;
+    --grid: #1f3658;
+    --grid-strong: #2a4a78;
+    --text: #d6e4ff;
+    --muted: #6f88b3;
+    --tws: #4ec9ff;
+    --gust: #4ec9ff;
+    --sog: #ffd166;
+    --pres: #ff7eb6;
+    --port: #ef4444;
+    --stbd: #4ade80;
+    --shadow: 0 8px 32px rgba(0,0,0,.5);
+    --mono: ui-monospace, "SF Mono", "Menlo", "Roboto Mono", monospace;
+    --display: "Inter", -apple-system, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--display); }
+  body {
+    background:
+      radial-gradient(circle at 20% 0%, rgba(78, 201, 255, 0.06), transparent 50%),
+      radial-gradient(circle at 80% 100%, rgba(255, 209, 102, 0.04), transparent 50%),
+      var(--bg);
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .titlebar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px; padding: 0 4px; gap: 14px; flex-wrap: wrap;
+  }
+  .titlebar h1 {
+    margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .titlebar .right { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .titlebar .model { font-family: var(--mono); color: var(--tws); font-size: 12px; }
+
+  .seg {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--grid);
+    border-radius: 999px; padding: 2px;
+  }
+  .seg button {
+    background: transparent; border: 0; color: var(--muted);
+    padding: 4px 14px; border-radius: 999px; cursor: pointer;
+    font-family: var(--display); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; font-weight: 500;
+    transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--grid-strong); color: var(--text);
+  }
+
+  .upload-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg); border: 1px solid var(--grid);
+    color: var(--text); padding: 6px 14px;
+    border-radius: 999px; cursor: pointer;
+    font-family: var(--display); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; font-weight: 500;
+    transition: all 0.15s;
+  }
+  .upload-btn:hover { border-color: var(--tws); color: var(--tws); }
+  .upload-btn input { display: none; }
+
+  .panel {
+    background: linear-gradient(180deg, var(--panel) 0%, var(--bg2) 100%);
+    border: 1px solid var(--grid);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .readout {
+    display: grid;
+    grid-template-columns: 1.3fr 1.2fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--grid);
+    background: rgba(0,0,0,0.2);
+  }
+  .readout .cell { padding: 0 12px; border-right: 1px solid var(--grid); }
+  .readout .cell:last-child { border-right: none; }
+  .readout .cell:first-child { padding-left: 0; }
+  .readout .label {
+    font-size: 9.5px; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 4px; font-weight: 600;
+  }
+  .readout .value {
+    font-family: var(--mono); font-size: 19px; line-height: 1.05; font-weight: 500;
+    color: var(--text);
+  }
+  .readout .value .unit { font-size: 10.5px; color: var(--muted); margin-left: 3px; font-weight: 400; }
+  .readout .value .small { font-size: 13px; color: var(--muted); }
+  .readout .value .est { font-size: 9px; color: var(--muted); margin-left: 3px; font-style: italic; }
+  .readout .cell.wind .value { color: var(--tws); }
+  .readout .cell.gust .value { color: #ffa657; }
+  .readout .cell.sog .value { color: var(--sog); }
+  .readout .cell.pres .value { color: var(--pres); }
+  .readout .cell.tack-port .value { color: var(--port); }
+  .readout .cell.tack-stbd .value { color: var(--stbd); }
+  .readout .timestamp .value { font-size: 17px; }
+  .readout .timestamp .sub { font-size: 11px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+
+  .arrowbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 18px 0 18px;
+    font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .arrowbar .scale { display: flex; gap: 10px; align-items: center; font-family: var(--mono); }
+  .arrowbar .scale .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+
+  .chart-host { padding: 4px 4px 0 4px; }
+  svg { display: block; width: 100%; height: auto; user-select: none; }
+
+  .footer {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 18px; border-top: 1px solid var(--grid);
+    font-size: 12px; color: var(--muted); flex-wrap: wrap; gap: 10px;
+  }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .legend button {
+    background: transparent; border: 1px solid var(--grid); color: var(--muted);
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    font-family: var(--display); font-size: 11px; letter-spacing: 0.05em;
+    display: flex; align-items: center; gap: 6px; transition: all 0.15s;
+  }
+  .legend button:hover { border-color: var(--grid-strong); color: var(--text); }
+  .legend button.active { color: var(--text); border-color: var(--grid-strong); }
+  .legend button .swatch { width: 16px; height: 3px; border-radius: 1px; }
+  .legend button.tws .swatch { background: var(--tws); }
+  .legend button.gust .swatch {
+    background-image: linear-gradient(90deg, var(--gust) 50%, transparent 50%);
+    background-size: 4px 100%;
+    height: 2px;
+  }
+  .legend button.sog .swatch { background: var(--sog); }
+  .legend button.off { opacity: 0.4; }
+  .meta { font-family: var(--mono); display: flex; gap: 18px; }
+  .meta span { color: var(--muted); }
+  .meta strong { color: var(--text); font-weight: 500; }
+
+  .keybar {
+    padding: 12px 18px; border-top: 1px solid var(--grid);
+    display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap;
+  }
+  .keyitem {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 12px; background: rgba(0,0,0,0.18);
+    border: 1px solid var(--grid); border-radius: 8px;
+  }
+  .keysvg { width: 56px; height: 56px; flex-shrink: 0; }
+  .keytext {
+    font-size: 11px; color: var(--muted); line-height: 1.45; max-width: 230px;
+  }
+  .keytext strong { color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
+  .keylive {
+    flex: 1; min-width: 240px; padding: 6px 0;
+    font-family: var(--mono); font-size: 12px; color: var(--text);
+  }
+  .keylive em {
+    color: var(--tws); font-style: normal; font-size: 11px;
+  }
+  .keynote-est {
+    margin-top: 6px; font-family: var(--display); font-size: 10.5px;
+    color: var(--muted); font-style: italic;
+  }
+
+  .err {
+    margin: 8px 0; padding: 8px 14px; border-radius: 8px;
+    background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #fca5a5; font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="titlebar">
+    <h1>Offshore Route — Wind Profile</h1>
+    <div class="right">
+      <label class="upload-btn">
+        <input type="file" id="gpxFile" accept=".gpx,application/gpx+xml">
+        Upload GPX…
+      </label>
+      <div class="seg" id="modeToggle" role="group" aria-label="Wind reference">
+        <button data-mode="true" class="active">True</button>
+        <button data-mode="apparent">Apparent</button>
+      </div>
+      <div class="model" id="modelLabel">GFS · 2026-05-02 01:51Z</div>
+    </div>
+  </div>
+
+  <div id="errBox" style="display:none" class="err"></div>
+
+  <div class="panel">
+    <div class="readout" id="readout">
+      <div class="cell timestamp">
+        <div class="label">Time at waypoint</div>
+        <div class="value" id="r-time">--</div>
+        <div class="sub" id="r-sub">--</div>
+      </div>
+      <div class="cell wind">
+        <div class="label">Wind (TWS / TWD)</div>
+        <div class="value">
+          <span id="r-tws">--</span><span class="unit">kts</span>
+          <span class="small"> · <span id="r-twd">---</span>°T</span>
+        </div>
+      </div>
+      <div class="cell gust">
+        <div class="label">Gust</div>
+        <div class="value"><span id="r-gust">--</span><span class="unit">kts</span><span class="est">est.</span></div>
+      </div>
+      <div class="cell" id="cell-twa">
+        <div class="label">TWA</div>
+        <div class="value"><span id="r-twa">--</span><span class="unit" id="r-twa-side"></span></div>
+      </div>
+      <div class="cell" id="cell-awa">
+        <div class="label">AWA / AWS</div>
+        <div class="value">
+          <span id="r-awa">--</span><span class="unit" id="r-awa-side"></span>
+          <span class="small"> · <span id="r-aws">--</span>kt</span>
+        </div>
+      </div>
+      <div class="cell sog">
+        <div class="label">SOG</div>
+        <div class="value"><span id="r-sog">--</span><span class="unit">kts</span></div>
+      </div>
+      <div class="cell">
+        <div class="label">Distance</div>
+        <div class="value"><span id="r-dist">--</span><span class="unit">nm</span></div>
+      </div>
+      <div class="cell pres">
+        <div class="label">Pressure</div>
+        <div class="value"><span id="r-pres">--</span><span class="unit">hPa</span></div>
+      </div>
+    </div>
+
+    <div class="arrowbar">
+      <div><span id="modeLabel">True wind</span> · <span id="modeRefLabel">compass · N ↑ · arrows blow downwind</span></div>
+      <div class="scale">
+        <span><span class="sw" style="background:#4ec9ff"></span>&lt;6</span>
+        <span><span class="sw" style="background:#4ade80"></span>6–12</span>
+        <span><span class="sw" style="background:#ffd166"></span>12–18</span>
+        <span><span class="sw" style="background:#ff7eb6"></span>18–24</span>
+        <span><span class="sw" style="background:#ff5252"></span>24+ kts</span>
+      </div>
+    </div>
+
+    <div class="chart-host">
+      <svg id="chart" viewBox="0 0 1140 460" preserveAspectRatio="xMidYMid meet"></svg>
+    </div>
+
+    <div class="footer">
+      <div class="legend" id="legend">
+        <button class="tws active" data-series="tws"><span class="swatch"></span>True Wind Speed</button>
+        <button class="gust active" data-series="gust"><span class="swatch"></span>Gust (est.)</button>
+        <button class="sog active" data-series="sog"><span class="swatch"></span>SOG</button>
+      </div>
+      <div class="meta">
+        <span>Total <strong id="m-dist">--</strong></span>
+        <span>Duration <strong id="m-dur">--</strong></span>
+        <span>Avg <strong id="m-avg">--</strong></span>
+      </div>
+    </div>
+
+    <div class="keybar">
+      <!-- TRUE example: compass-relative, north up, arrow blows downwind -->
+      <div class="keyitem">
+        <svg viewBox="-32 -32 64 64" class="keysvg">
+          <!-- Compass ring -->
+          <circle cx="0" cy="0" r="22" fill="rgba(0,0,0,0.25)" stroke="#2a4a78" stroke-width="0.5"/>
+          <text x="0" y="-25" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace" letter-spacing="0.1em">N</text>
+          <text x="25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">E</text>
+          <text x="0" y="29" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">S</text>
+          <text x="-25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace">W</text>
+          <!-- Faded boat rotated to COG = 90° (heading East) -->
+          <g transform="rotate(90)">
+            <path d="M0,-12 C5,-8 6,5 4,12 L-4,12 C-6,5 -5,-8 0,-12 Z"
+                  fill="rgba(255, 209, 102, 0.28)" stroke="rgba(255, 209, 102, 0.55)"
+                  stroke-width="0.6"/>
+          </g>
+          <!-- Arrow (NW wind: comes from 315°, blows toward 135° SE) -->
+          <g transform="rotate(135)">
+            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
+                  stroke-linecap="round"/>
+            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <div class="keytext">
+          <strong>TRUE</strong> &mdash; compass-aligned (N&nbsp;↑). Boat rotates to its COG; arrow blows downwind in compass terms (head where wind goes&nbsp;TO).
+        </div>
+      </div>
+      <!-- APPARENT example: boat-relative, bow up, faded boat + arrow -->
+      <div class="keyitem">
+        <svg viewBox="-32 -32 64 64" class="keysvg">
+          <!-- Faded boat outline (bow up) -->
+          <path d="M0,-16 C6.5,-11 8,7 5.5,16 L-5.5,16 C-8,7 -6.5,-11 0,-16 Z"
+                fill="rgba(255, 209, 102, 0.18)" stroke="rgba(255, 209, 102, 0.4)"
+                stroke-width="0.6"/>
+          <text x="0" y="-22" text-anchor="middle" font-size="6" fill="#6f88b3"
+                font-family="ui-monospace, monospace" letter-spacing="0.1em">BOW ↑</text>
+          <!-- Arrow showing AWA = 30° stbd: head points downwind (telltale direction) -->
+          <g transform="rotate(210)">
+            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
+                  stroke-linecap="round"/>
+            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <div class="keytext">
+          <strong>APPARENT</strong> &mdash; boat-relative (bow&nbsp;↑). Faded boat backdrop, arrow head points where the wind <em>blows to</em> (telltale / wind-feel direction).
+        </div>
+      </div>
+      <div class="keylive">
+        At cursor: TWA <span id="live-twa">--</span> · AWA <span id="live-awa">--</span> &nbsp;
+        <em>Apparent shifts forward by Δ <span id="live-delta">--</span></em>
+        <div class="keynote-est">Gust = TWS&nbsp;×&nbsp;1.35 (est.). SOG from leg distance ÷ leg time. AWA &amp; AWS derived from TWS, TWA, SOG.</div>
+      </div>
+    </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+let DATA = [{"lat":-26.15979,"lon":153.23733,"t":"2026-05-02T01:51:00","ts_ms":1777686660000,"tws":11.6,"twd":171,"twa":34,"twa_abs":34,"twa_side":"S","pres":1017,"brg":137,"sog":null,"leg_nm":0,"cum_nm":0},{"lat":-26.37344,"lon":153.46339,"t":"2026-05-02T04:25:00","ts_ms":1777695900000,"tws":9.8,"twd":162,"twa":22,"twa_abs":22,"twa_side":"S","pres":1016,"brg":140,"leg_nm":17.68,"sog":6.89,"cum_nm":17.7},{"lat":-26.66465,"lon":153.73236,"t":"2026-05-02T07:21:00","ts_ms":1777706460000,"tws":6.8,"twd":143,"twa":-6,"twa_abs":6,"twa_side":"P","pres":1016,"brg":149,"leg_nm":22.68,"sog":7.73,"cum_nm":40.4},{"lat":-26.91193,"lon":153.89613,"t":"2026-05-02T09:33:00","ts_ms":1777714380000,"tws":5.4,"twd":129,"twa":-24,"twa_abs":24,"twa_side":"P","pres":1017,"brg":154,"leg_nm":17.25,"sog":7.84,"cum_nm":57.6},{"lat":-27.22212,"lon":154.06773,"t":"2026-05-02T12:27:00","ts_ms":1777724820000,"tws":5.6,"twd":59,"twa":-85,"twa_abs":85,"twa_side":"P","pres":1017,"brg":144,"leg_nm":20.76,"sog":7.16,"cum_nm":78.4},{"lat":-27.53746,"lon":154.32308,"t":"2026-05-02T16:04:00","ts_ms":1777737840000,"tws":6.5,"twd":9,"twa":-138,"twa_abs":138,"twa_side":"P","pres":1016,"brg":147,"leg_nm":23.32,"sog":6.45,"cum_nm":101.7},{"lat":-27.83816,"lon":154.54338,"t":"2026-05-02T19:17:00","ts_ms":1777749420000,"tws":5.9,"twd":347,"twa":-142,"twa_abs":142,"twa_side":"P","pres":1016,"brg":129,"leg_nm":21.52,"sog":6.69,"cum_nm":123.2},{"lat":-28.05696,"lon":154.85317,"t":"2026-05-02T22:13:00","ts_ms":1777759980000,"tws":6.8,"twd":345,"twa":-130,"twa_abs":130,"twa_side":"P","pres":1018,"brg":115,"leg_nm":21.04,"sog":7.17,"cum_nm":144.3},{"lat":-28.13017,"lon":155.0285,"t":"2026-05-02T23:38:00","ts_ms":1777765080000,"tws":7.4,"twd":349,"twa":-114,"twa_abs":114,"twa_side":"P","pres":1018,"brg":103,"leg_nm":10.27,"sog":7.25,"cum_nm":154.5},{"lat":-28.18438,"lon":155.30117,"t":"2026-05-03T01:34:00","ts_ms":1777772040000,"tws":7.2,"twd":345,"twa":-127,"twa_abs":127,"twa_side":"P","pres":1017,"brg":112,"leg_nm":14.8,"sog":7.65,"cum_nm":169.3},{"lat":-28.35057,"lon":155.77062,"t":"2026-05-03T05:01:00","ts_ms":1777784460000,"tws":6.8,"twd":348,"twa":178,"twa_abs":178,"twa_side":"S","pres":1016,"brg":170,"leg_nm":26.75,"sog":7.76,"cum_nm":196.1},{"lat":-28.74266,"lon":155.85272,"t":"2026-05-03T08:12:00","ts_ms":1777795920000,"tws":8.6,"twd":5,"twa":-129,"twa_abs":129,"twa_side":"P","pres":1016,"brg":133,"leg_nm":23.94,"sog":7.52,"cum_nm":220.0},{"lat":-28.98559,"lon":156.14891,"t":"2026-05-03T11:10:00","ts_ms":1777806600000,"tws":10.6,"twd":10,"twa":-148,"twa_abs":148,"twa_side":"P","pres":1016,"brg":157,"leg_nm":21.34,"sog":7.19,"cum_nm":241.4},{"lat":-29.35869,"lon":156.32835,"t":"2026-05-03T15:05:00","ts_ms":1777820700000,"tws":13.2,"twd":0,"twa":-151,"twa_abs":151,"twa_side":"P","pres":1016,"brg":151,"leg_nm":24.3,"sog":6.2,"cum_nm":265.6},{"lat":-29.7223,"lon":156.55647,"t":"2026-05-03T19:34:00","ts_ms":1777836840000,"tws":11.8,"twd":349,"twa":-138,"twa_abs":138,"twa_side":"P","pres":1016,"brg":127,"leg_nm":24.87,"sog":5.55,"cum_nm":290.5},{"lat":-29.92904,"lon":156.87309,"t":"2026-05-03T22:12:00","ts_ms":1777846320000,"tws":11.3,"twd":351,"twa":-136,"twa_abs":136,"twa_side":"P","pres":1017,"brg":127,"leg_nm":20.64,"sog":7.84,"cum_nm":311.2},{"lat":-30.13578,"lon":157.18969,"t":"2026-05-04T00:45:00","ts_ms":1777855500000,"tws":11.3,"twd":350,"twa":-133,"twa_abs":133,"twa_side":"P","pres":1017,"brg":123,"leg_nm":20.61,"sog":8.08,"cum_nm":331.8},{"lat":-30.50098,"lon":157.85015,"t":"2026-05-04T05:36:00","ts_ms":1777872960000,"tws":11.0,"twd":353,"twa":-137,"twa_abs":137,"twa_side":"P","pres":1016,"brg":130,"leg_nm":40.65,"sog":8.38,"cum_nm":372.4},{"lat":-30.78784,"lon":158.25154,"t":"2026-05-04T08:48:00","ts_ms":1777884480000,"tws":12.2,"twd":359,"twa":-131,"twa_abs":131,"twa_side":"P","pres":1017,"brg":130,"leg_nm":26.95,"sog":8.42,"cum_nm":399.4},{"lat":-31.0747,"lon":158.65292,"t":"2026-05-04T12:27:00","ts_ms":1777897620000,"tws":14.0,"twd":356,"twa":-120,"twa_abs":120,"twa_side":"P","pres":1017,"brg":116,"leg_nm":26.91,"sog":7.37,"cum_nm":426.3},{"lat":-31.2211,"lon":159.00357,"t":"2026-05-04T15:01:00","ts_ms":1777906860000,"tws":16.1,"twd":354,"twa":-119,"twa_abs":119,"twa_side":"P","pres":1016,"brg":113,"leg_nm":20.05,"sog":7.81,"cum_nm":446.3},{"lat":-31.32616,"lon":159.29089,"t":"2026-05-04T16:59:00","ts_ms":1777913940000,"tws":15.9,"twd":351,"twa":-122,"twa_abs":122,"twa_side":"P","pres":1016,"brg":113,"leg_nm":16.04,"sog":8.15,"cum_nm":462.4},{"lat":-31.43122,"lon":159.57821,"t":"2026-05-04T19:01:00","ts_ms":1777921260000,"tws":15.4,"twd":344,"twa":-116,"twa_abs":116,"twa_side":"P","pres":1016,"brg":101,"leg_nm":16.02,"sog":7.88,"cum_nm":478.4},{"lat":-31.51294,"lon":160.09532,"t":"2026-05-04T21:46:00","ts_ms":1777931160000,"tws":14.2,"twd":341,"twa":-119,"twa_abs":119,"twa_side":"P","pres":1017,"brg":101,"leg_nm":26.93,"sog":9.79,"cum_nm":505.3},{"lat":-31.59466,"lon":160.61241,"t":"2026-05-05T00:27:00","ts_ms":1777940820000,"tws":14.2,"twd":335,"twa":-125,"twa_abs":125,"twa_side":"P","pres":1017,"brg":101,"leg_nm":26.91,"sog":10.03,"cum_nm":532.2},{"lat":-31.67639,"lon":161.12951,"t":"2026-05-05T03:07:00","ts_ms":1777950420000,"tws":16.2,"twd":339,"twa":-122,"twa_abs":122,"twa_side":"P","pres":1016,"brg":101,"leg_nm":26.88,"sog":10.08,"cum_nm":559.1},{"lat":-31.75811,"lon":161.64662,"t":"2026-05-05T05:41:00","ts_ms":1777959660000,"tws":16.3,"twd":339,"twa":-124,"twa_abs":124,"twa_side":"P","pres":1016,"brg":103,"leg_nm":26.86,"sog":10.47,"cum_nm":586.0},{"lat":-31.85678,"lon":162.1686,"t":"2026-05-05T08:31:00","ts_ms":1777969860000,"tws":18.1,"twd":344,"twa":-119,"twa_abs":119,"twa_side":"P","pres":1017,"brg":103,"leg_nm":27.28,"sog":9.63,"cum_nm":613.3},{"lat":-31.95545,"lon":162.69058,"t":"2026-05-05T11:58:00","ts_ms":1777982280000,"tws":18.8,"twd":351,"twa":-112,"twa_abs":112,"twa_side":"P","pres":1017,"brg":103,"leg_nm":27.26,"sog":7.9,"cum_nm":640.5},{"lat":-32.054119,"lon":163.21257,"t":"2026-05-05T15:36:00","ts_ms":1777995360000,"tws":19.6,"twd":352,"twa":-117,"twa_abs":117,"twa_side":"P","pres":1016,"brg":109,"leg_nm":27.23,"sog":7.49,"cum_nm":667.7},{"lat":-32.18154,"lon":163.66056,"t":"2026-05-05T18:32:00","ts_ms":1778005920000,"tws":18.4,"twd":336,"twa":-118,"twa_abs":118,"twa_side":"P","pres":1016,"brg":94,"leg_nm":24.03,"sog":8.19,"cum_nm":691.8},{"lat":-32.21242,"lon":164.16302,"t":"2026-05-05T21:08:00","ts_ms":1778015280000,"tws":17.5,"twd":330,"twa":-124,"twa_abs":124,"twa_side":"P","pres":1017,"brg":94,"leg_nm":25.6,"sog":9.84,"cum_nm":717.4},{"lat":-32.243299,"lon":164.66549,"t":"2026-05-05T23:42:00","ts_ms":1778024520000,"tws":17.6,"twd":318,"twa":-131,"twa_abs":131,"twa_side":"P","pres":1017,"brg":89,"leg_nm":25.59,"sog":9.97,"cum_nm":743.0},{"lat":-32.23225,"lon":165.16271,"t":"2026-05-06T02:14:00","ts_ms":1778033640000,"tws":15.7,"twd":319,"twa":-130,"twa_abs":130,"twa_side":"P","pres":1016,"brg":89,"leg_nm":25.26,"sog":9.97,"cum_nm":768.2},{"lat":-32.22119,"lon":165.65995,"t":"2026-05-06T04:48:00","ts_ms":1778042880000,"tws":14.7,"twd":323,"twa":-126,"twa_abs":126,"twa_side":"P","pres":1016,"brg":89,"leg_nm":25.26,"sog":9.84,"cum_nm":793.5},{"lat":-32.21014,"lon":166.15719,"t":"2026-05-06T07:24:00","ts_ms":1778052240000,"tws":13.9,"twd":332,"twa":-132,"twa_abs":132,"twa_side":"P","pres":1016,"brg":105,"leg_nm":25.27,"sog":9.72,"cum_nm":818.8},{"lat":-32.27899,"lon":166.46493,"t":"2026-05-06T09:40:00","ts_ms":1778060400000,"tws":14.1,"twd":335,"twa":-130,"twa_abs":130,"twa_side":"P","pres":1016,"brg":105,"leg_nm":16.16,"sog":7.13,"cum_nm":834.9},{"lat":-32.34785,"lon":166.77267,"t":"2026-05-06T11:44:00","ts_ms":1778067840000,"tws":16.6,"twd":343,"twa":-122,"twa_abs":122,"twa_side":"P","pres":1016,"brg":105,"leg_nm":16.15,"sog":7.82,"cum_nm":851.1},{"lat":-32.4167,"lon":167.08041,"t":"2026-05-06T13:44:00","ts_ms":1778075040000,"tws":9.5,"twd":353,"twa":-113,"twa_abs":113,"twa_side":"P","pres":1023,"brg":107,"leg_nm":16.14,"sog":8.07,"cum_nm":867.2},{"lat":-32.54927,"lon":167.61216,"t":"2026-05-06T18:31:00","ts_ms":1778092260000,"tws":9.6,"twd":360,"twa":-107,"twa_abs":107,"twa_side":"P","pres":1021,"brg":107,"leg_nm":28.08,"sog":5.87,"cum_nm":895.3},{"lat":-32.640079,"lon":167.9725,"t":"2026-05-06T20:51:00","ts_ms":1778100660000,"tws":9.4,"twd":354,"twa":-112,"twa_abs":112,"twa_side":"P","pres":1022,"brg":107,"leg_nm":19.03,"sog":8.15,"cum_nm":914.3},{"lat":-32.7309,"lon":168.33285,"t":"2026-05-06T23:11:00","ts_ms":1778109060000,"tws":9.5,"twd":357,"twa":-114,"twa_abs":114,"twa_side":"P","pres":1023,"brg":111,"leg_nm":19.01,"sog":8.15,"cum_nm":933.3},{"lat":-32.82389,"lon":168.62698,"t":"2026-05-07T01:07:00","ts_ms":1778116020000,"tws":10.0,"twd":352,"twa":-125,"twa_abs":125,"twa_side":"P","pres":1023,"brg":117,"leg_nm":15.86,"sog":8.2,"cum_nm":949.2},{"lat":-32.97029,"lon":168.97763,"t":"2026-05-07T03:30:00","ts_ms":1778124600000,"tws":10.3,"twd":338,"twa":-119,"twa_abs":119,"twa_side":"P","pres":1022,"brg":97,"leg_nm":19.74,"sog":8.28,"cum_nm":968.9},{"lat":-33.005519,"lon":169.34765,"t":"2026-05-07T05:52:00","ts_ms":1778133120000,"tws":8.9,"twd":329,"twa":-114,"twa_abs":114,"twa_side":"P","pres":1021,"brg":82,"leg_nm":18.75,"sog":7.92,"cum_nm":987.7},{"lat":-32.9727,"lon":169.62611,"t":"2026-05-07T08:03:00","ts_ms":1778140980000,"tws":7.9,"twd":329,"twa":-127,"twa_abs":127,"twa_side":"P","pres":1022,"brg":96,"leg_nm":14.16,"sog":6.49,"cum_nm":1001.9},{"lat":-33.01136,"lon":170.05198,"t":"2026-05-07T11:33:00","ts_ms":1778153580000,"tws":7.9,"twd":331,"twa":-125,"twa_abs":125,"twa_side":"P","pres":1022,"brg":96,"leg_nm":21.57,"sog":6.16,"cum_nm":1023.4},{"lat":-33.05002,"lon":170.47784,"t":"2026-05-07T15:03:00","ts_ms":1778166180000,"tws":6.8,"twd":331,"twa":-126,"twa_abs":126,"twa_side":"P","pres":1022,"brg":96,"leg_nm":21.56,"sog":6.16,"cum_nm":1045.0},{"lat":-33.088679,"lon":170.90371,"t":"2026-05-07T18:32:00","ts_ms":1778178720000,"tws":6.1,"twd":319,"twa":-158,"twa_abs":158,"twa_side":"P","pres":1021,"brg":117,"leg_nm":21.55,"sog":6.19,"cum_nm":1066.5},{"lat":-33.176519,"lon":171.1141,"t":"2026-05-07T20:27:00","ts_ms":1778185620000,"tws":5.4,"twd":321,"twa":-127,"twa_abs":127,"twa_side":"P","pres":1021,"brg":88,"leg_nm":11.82,"sog":6.17,"cum_nm":1078.4},{"lat":-33.17217,"lon":171.24652,"t":"2026-05-07T21:31:00","ts_ms":1778189460000,"tws":5.0,"twd":324,"twa":-158,"twa_abs":158,"twa_side":"P","pres":1021,"brg":122,"leg_nm":6.66,"sog":6.24,"cum_nm":1085.0},{"lat":-33.313429,"lon":171.51342,"t":"2026-05-07T23:56:00","ts_ms":1778198160000,"tws":3.7,"twd":332,"twa":-163,"twa_abs":163,"twa_side":"P","pres":1022,"brg":135,"leg_nm":15.86,"sog":6.56,"cum_nm":1100.9},{"lat":-33.60978,"lon":171.86613,"t":"2026-05-08T03:25:00","ts_ms":1778210700000,"tws":3.3,"twd":287,"twa":148,"twa_abs":148,"twa_side":"S","pres":1021,"brg":139,"leg_nm":25.07,"sog":7.2,"cum_nm":1126.0},{"lat":-33.93027,"lon":172.20523,"t":"2026-05-08T06:52:00","ts_ms":1778223120000,"tws":4.3,"twd":234,"twa":93,"twa_abs":93,"twa_side":"S","pres":1020,"brg":142,"leg_nm":25.63,"sog":7.43,"cum_nm":1151.6},{"lat":-34.12928,"lon":172.39622,"t":"2026-05-08T09:32:00","ts_ms":1778232720000,"tws":4.4,"twd":181,"twa":79,"twa_abs":79,"twa_side":"S","pres":1021,"brg":102,"leg_nm":15.27,"sog":5.73,"cum_nm":1166.8},{"lat":-34.22565,"lon":172.94839,"t":"2026-05-08T13:56:00","ts_ms":1778248560000,"tws":5.8,"twd":163,"twa":60,"twa_abs":60,"twa_side":"S","pres":1020,"brg":102,"leg_nm":28.03,"sog":6.37,"cum_nm":1194.9},{"lat":-34.32201,"lon":173.50054,"t":"2026-05-08T18:21:00","ts_ms":1778264460000,"tws":9.1,"twd":151,"twa":17,"twa_abs":17,"twa_side":"S","pres":1020,"brg":134,"leg_nm":28.0,"sog":6.34,"cum_nm":1222.9},{"lat":-34.633,"lon":173.88832,"t":"2026-05-08T21:52:00","ts_ms":1778277120000,"tws":9.7,"twd":149,"twa":15,"twa_abs":15,"twa_side":"S","pres":1021,"brg":134,"leg_nm":26.78,"sog":7.61,"cum_nm":1249.7},{"lat":-34.944,"lon":174.27609,"t":"2026-05-09T01:24:00","ts_ms":1778289840000,"tws":8.6,"twd":161,"twa":161,"twa_abs":161,"twa_side":"S","pres":1022,"brg":0,"leg_nm":26.73,"sog":7.56,"cum_nm":1276.4}];
+
+// ---------- Math ----------
+function apparent(tws, twa_signed, sog) {
+  const twa_rad = twa_signed * Math.PI / 180;
+  const x = sog + tws * Math.cos(twa_rad);
+  const y = tws * Math.sin(twa_rad);
+  const aws = Math.sqrt(x*x + y*y);
+  const awa = Math.atan2(y, x) * 180 / Math.PI;
+  return { aws, awa };
+}
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 3440.065; // nautical miles
+  const toRad = d => d * Math.PI / 180;
+  const dlat = toRad(lat2 - lat1);
+  const dlon = toRad(lon2 - lon1);
+  const a = Math.sin(dlat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dlon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function precompute(points) {
+  let cum = 0;
+  points.forEach((p, i) => {
+    if (i === 0) {
+      p.sog = null; p.leg_nm = 0; p.cum_nm = 0;
+    } else {
+      const prev = points[i-1];
+      const nm = haversine(prev.lat, prev.lon, p.lat, p.lon);
+      const hrs = (p.ts_ms - prev.ts_ms) / 3600000;
+      p.leg_nm = +nm.toFixed(2);
+      p.sog = hrs > 0 ? +(nm / hrs).toFixed(2) : null;
+      cum += nm;
+      p.cum_nm = +cum.toFixed(1);
+    }
+    const s = p.sog == null ? 0 : p.sog;
+    const { aws, awa } = apparent(p.tws, p.twa, s);
+    p.aws = aws;
+    p.awa = awa;
+    p.gust = p.tws * 1.35;
+  });
+}
+
+// ---------- GPX parser ----------
+function parseGPX(text) {
+  const points = [];
+  const ptRegex = /<rtept[^>]*lat="([-\d.]+)"[^>]*lon="([-\d.]+)"[^>]*>([\s\S]*?)<\/rtept>/g;
+  let m;
+  while ((m = ptRegex.exec(text)) !== null) {
+    const lat = parseFloat(m[1]);
+    const lon = parseFloat(m[2]);
+    const inner = m[3];
+    const nameM = inner.match(/<name>([^<]+)<\/name>/) || inner.match(/<n>([^<]+)<\/n>/);
+    if (!nameM) continue;
+    const nm = nameM[1].match(/(\d{8})-(\d{4})-TWS([\d.]+)-TWD(\d+)-TWA(-?\d+)([SP])-Pres(\d+)/);
+    if (!nm) continue;
+    const [, dateS, timeS, twsS, twdS, twaNum, twaSide, presS] = nm;
+    const yyyy = parseInt(dateS.slice(0,4));
+    const mm = parseInt(dateS.slice(4,6)) - 1;
+    const dd = parseInt(dateS.slice(6,8));
+    const hh = parseInt(timeS.slice(0,2));
+    const mn = parseInt(timeS.slice(2,4));
+    const ts_ms = Date.UTC(yyyy, mm, dd, hh, mn);
+    const twaAbs = Math.abs(parseInt(twaNum));
+    const twaSigned = twaSide === 'S' ? twaAbs : -twaAbs;
+    const brgM = inner.match(/<exp:brg>(\d+)<\/exp:brg>/);
+    points.push({
+      lat, lon,
+      t: new Date(ts_ms).toISOString(),
+      ts_ms,
+      tws: parseFloat(twsS),
+      twd: parseInt(twdS),
+      twa: twaSigned,
+      twa_abs: twaAbs,
+      twa_side: twaSide,
+      pres: parseInt(presS),
+      brg: brgM ? parseInt(brgM[1]) : 0,
+    });
+  }
+  return points;
+}
+
+// ---------- Layout (computed per render based on DATA) ----------
+const W = 1140, H = 460;
+const M = { top: 70, right: 30, bottom: 38, left: 50 };
+const innerW = W - M.left - M.right;
+const innerH = H - M.top - M.bottom;
+const arrowsRowY = M.top - 28;
+
+function speedColor(kts) {
+  if (kts < 6)  return '#4ec9ff';
+  if (kts < 12) return '#4ade80';
+  if (kts < 18) return '#ffd166';
+  if (kts < 24) return '#ff7eb6';
+  return '#ff5252';
+}
+
+const svg = document.getElementById('chart');
+const NS = 'http://www.w3.org/2000/svg';
+function el(name, attrs = {}, parent = svg) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  parent.appendChild(e);
+  return e;
+}
+
+// ---------- State ----------
+let arrowMode = 'true';
+let currentIdx = 1;
+
+// References to element groups, refreshed each render
+let xScale, yScale, tMin, tMax, speed_max;
+let twsLineEl, twsAreaEl, gustEl, sogEl;
+let arrowsGroup, indicatorPositions;
+let cursor, cDotTws, cDotGust, cDotSog;
+
+function render() {
+  // Clear svg
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+  // Defs
+  const defs = el('defs');
+  const grad = el('linearGradient', { id: 'twsArea', x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+  el('stop', { offset: '0%', 'stop-color': '#4ec9ff', 'stop-opacity': '0.22' }, grad);
+  el('stop', { offset: '100%', 'stop-color': '#4ec9ff', 'stop-opacity': '0' }, grad);
+
+  // Scales
+  tMin = DATA[0].ts_ms;
+  tMax = DATA[DATA.length-1].ts_ms;
+  const speeds = [...DATA.map(d => d.tws), ...DATA.map(d => d.gust),
+                  ...DATA.map(d => d.sog).filter(v => v !== null)];
+  speed_max = Math.ceil(Math.max(...speeds) / 5) * 5 + 5;
+  const speed_min = 0;
+  xScale = t => M.left + (t - tMin) / (tMax - tMin) * innerW;
+  yScale = v => M.top + innerH - (v - speed_min) / (speed_max - speed_min) * innerH;
+
+  // Plot area background
+  el('rect', { x: M.left, y: M.top, width: innerW, height: innerH, fill: 'rgba(0,0,0,0.18)' });
+
+  // Y-axis grid + labels
+  const speedTicks = 6;
+  for (let i = 0; i <= speedTicks; i++) {
+    const v = speed_min + (speed_max - speed_min) * i / speedTicks;
+    const y = yScale(v);
+    el('line', { x1: M.left, x2: M.left + innerW, y1: y, y2: y,
+      stroke: '#1f3658', 'stroke-width': i === 0 ? 1.5 : 0.5,
+      'stroke-dasharray': i === 0 ? '' : '2 4' });
+    el('text', { x: M.left - 8, y: y + 4, 'text-anchor': 'end',
+      fill: '#6f88b3', 'font-size': 10, 'font-family': 'var(--mono)' }).textContent = Math.round(v);
+  }
+  el('text', { x: M.left - 8, y: M.top - 8, 'text-anchor': 'end',
+    fill: '#d6e4ff', 'font-size': 10, 'font-family': 'var(--mono)',
+    'letter-spacing': '0.1em' }).textContent = 'kts';
+
+  // X-axis day grid
+  const dayMs = 24 * 3600 * 1000;
+  const startDay = new Date(tMin); startDay.setUTCHours(0,0,0,0);
+  let d = startDay.getTime();
+  while (d <= tMax + dayMs) {
+    if (d >= tMin && d <= tMax) {
+      const x = xScale(d);
+      el('line', { x1: x, x2: x, y1: M.top, y2: M.top + innerH,
+        stroke: '#1f3658', 'stroke-width': 0.8, 'stroke-dasharray': '1 5' });
+      const dt = new Date(d);
+      const lbl = String(dt.getUTCMonth()+1).padStart(2,'0') + '/' + String(dt.getUTCDate()).padStart(2,'0');
+      el('text', { x: x, y: M.top + innerH + 18, 'text-anchor': 'middle',
+        fill: '#6f88b3', 'font-size': 11, 'font-family': 'var(--mono)' }).textContent = lbl;
+    }
+    d += dayMs;
+  }
+
+  // TWS area + line
+  const twsPathD = DATA.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.tws)}`).join(' ');
+  const twsAreaD = twsPathD + ` L${xScale(DATA[DATA.length-1].ts_ms)},${M.top + innerH} L${xScale(DATA[0].ts_ms)},${M.top + innerH} Z`;
+  twsAreaEl = el('path', { d: twsAreaD, fill: 'url(#twsArea)' });
+  twsLineEl = el('path', { d: twsPathD, fill: 'none', stroke: '#4ec9ff',
+    'stroke-width': 2, 'stroke-linecap': 'round' });
+
+  // Gust line (dotted)
+  const gustPathD = DATA.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.gust)}`).join(' ');
+  gustEl = el('path', { d: gustPathD, fill: 'none', stroke: '#4ec9ff',
+    'stroke-width': 1.5, 'stroke-dasharray': '2 4', opacity: 0.85, 'stroke-linecap': 'round' });
+
+  // SOG line
+  const sogPoints = DATA.filter(p => p.sog !== null);
+  const sogPathD = sogPoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${yScale(p.sog)}`).join(' ');
+  sogEl = el('path', { d: sogPathD, fill: 'none', stroke: '#ffd166',
+    'stroke-width': 1.8, opacity: 0.88 });
+
+  // Arrows
+  arrowsGroup = el('g', { id: 'arrowsRow' });
+  indicatorPositions = [];
+  const stride = Math.max(1, Math.ceil(DATA.length / 22));
+  DATA.forEach((p, i) => {
+    if (i % stride === 0 || i === DATA.length - 1) indicatorPositions.push(i);
+  });
+  buildIndicators(arrowMode);
+
+  // Crosshair
+  cursor = el('line', {
+    x1: 0, x2: 0, y1: M.top, y2: M.top + innerH,
+    stroke: '#a3e635', 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: 0
+  });
+  cDotTws  = el('circle', { cx: 0, cy: 0, r: 5, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 2, opacity: 0 });
+  cDotGust = el('circle', { cx: 0, cy: 0, r: 3.5, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+  cDotSog  = el('circle', { cx: 0, cy: 0, r: 4, fill: '#ffd166',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+
+  // Hit area
+  const hit = el('rect', {
+    x: M.left, y: M.top, width: innerW, height: innerH,
+    fill: 'transparent', 'pointer-events': 'all'
+  });
+  hit.addEventListener('mousemove', onHover);
+  hit.addEventListener('touchmove', onTouch, { passive: false });
+
+  // Apply current legend toggles
+  applyLegend();
+
+  // Update footer totals
+  const totalNm = DATA[DATA.length - 1].cum_nm;
+  const totalHrs = (DATA[DATA.length-1].ts_ms - DATA[0].ts_ms) / 3600000;
+  document.getElementById('m-dist').textContent = totalNm.toFixed(0) + ' nm';
+  let dDays = Math.floor(totalHrs / 24);
+  let dHrs = Math.round(totalHrs - dDays * 24);
+  if (dHrs >= 24) { dDays += 1; dHrs -= 24; }
+  document.getElementById('m-dur').textContent = `${dDays}d ${dHrs}h`;
+  document.getElementById('m-avg').textContent = (totalNm / totalHrs).toFixed(1) + ' kts';
+}
+
+function buildIndicators(mode) {
+  while (arrowsGroup.firstChild) arrowsGroup.removeChild(arrowsGroup.firstChild);
+  indicatorPositions.forEach(i => {
+    const p = DATA[i];
+    // TRUE: compass-relative (north ↑). Arrow points where wind blows TO
+    //   (downwind, in compass terms). Boat is rotated by COG (exp:brg from GPX)
+    //   to show the boat's actual heading on the chart.
+    // APPARENT: boat-relative (bow ↑). Boat is always bow-up (rotation 0),
+    //   arrow rotates with AWA+180 to show the telltale / wind-feel direction.
+    let angle, speed, boatRot;
+    if (mode === 'apparent') {
+      angle = (p.awa + 180) % 360;
+      speed = p.aws;
+      boatRot = 0;
+    } else {
+      angle = (p.twd + 180) % 360;
+      speed = p.tws;
+      boatRot = p.brg || 0;
+    }
+    const col = speedColor(speed);
+    const x = xScale(p.ts_ms);
+    const g = el('g', { transform: `translate(${x}, ${arrowsRowY})` }, arrowsGroup);
+
+    // Faded boat backdrop, rotated by boatRot
+    el('path', {
+      d: 'M0,-16 C6.5,-11 8,7 5.5,16 L-5.5,16 C-8,7 -6.5,-11 0,-16 Z',
+      fill: 'rgba(255, 209, 102, 0.28)',
+      stroke: 'rgba(255, 209, 102, 0.55)',
+      'stroke-width': 0.7,
+      transform: `rotate(${boatRot})`
+    }, g);
+
+    // Arrow group, rotated by angle
+    const arrG = el('g', { transform: `rotate(${angle})` }, g);
+    el('line', { x1: 0, y1: 14, x2: 0, y2: -14,
+      stroke: col, 'stroke-width': 3.5, 'stroke-linecap': 'round' }, arrG);
+    el('path', {
+      d: 'M-7,-7 L0,-15 L7,-7',
+      stroke: col, 'stroke-width': 3.5, fill: 'none',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+    }, arrG);
+  });
+}
+
+// ---------- Hover handling ----------
+function findNearestIdx(t) {
+  let lo = 0, hi = DATA.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (DATA[mid].ts_ms < t) lo = mid + 1; else hi = mid;
+  }
+  if (lo > 0 && Math.abs(DATA[lo-1].ts_ms - t) < Math.abs(DATA[lo].ts_ms - t)) return lo - 1;
+  return lo;
+}
+function fmtTime(iso) {
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2,'0');
+  return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + 'Z';
+}
+function fmtDate(iso) {
+  const d = new Date(iso);
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return `${days[d.getUTCDay()]} ${d.getUTCDate()} ${months[d.getUTCMonth()]}`;
+}
+
+function onHover(e) {
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const inv = svg.getScreenCTM().inverse();
+  const p = pt.matrixTransform(inv);
+  const ratio = (p.x - M.left) / innerW;
+  const t = tMin + ratio * (tMax - tMin);
+  setReadout(findNearestIdx(t));
+}
+function onTouch(e) {
+  e.preventDefault();
+  const t0 = e.touches[0];
+  const pt = svg.createSVGPoint();
+  pt.x = t0.clientX; pt.y = t0.clientY;
+  const inv = svg.getScreenCTM().inverse();
+  const p = pt.matrixTransform(inv);
+  const ratio = (p.x - M.left) / innerW;
+  const t = tMin + ratio * (tMax - tMin);
+  setReadout(findNearestIdx(t));
+}
+
+function setReadout(idx) {
+  currentIdx = idx;
+  const p = DATA[idx];
+  document.getElementById('r-time').textContent = fmtTime(p.t);
+  document.getElementById('r-sub').textContent = fmtDate(p.t) + ' · #' + (idx+1);
+  document.getElementById('r-tws').textContent = p.tws.toFixed(1);
+  document.getElementById('r-twd').textContent = String(p.twd).padStart(3,'0');
+  document.getElementById('r-gust').textContent = p.gust.toFixed(1);
+
+  document.getElementById('r-twa').textContent = p.twa_abs;
+  document.getElementById('r-twa-side').textContent = '°' + p.twa_side;
+  const twaCell = document.getElementById('cell-twa');
+  twaCell.classList.remove('tack-port', 'tack-stbd');
+  twaCell.classList.add(p.twa < 0 ? 'tack-port' : 'tack-stbd');
+
+  const awaAbs = Math.round(Math.abs(p.awa));
+  const awaSide = p.awa < 0 ? 'P' : 'S';
+  document.getElementById('r-awa').textContent = awaAbs;
+  document.getElementById('r-awa-side').textContent = '°' + awaSide;
+  document.getElementById('r-aws').textContent = p.aws.toFixed(1);
+  const awaCell = document.getElementById('cell-awa');
+  awaCell.classList.remove('tack-port', 'tack-stbd');
+  awaCell.classList.add(p.awa < 0 ? 'tack-port' : 'tack-stbd');
+
+  document.getElementById('r-sog').textContent = p.sog ? p.sog.toFixed(1) : '—';
+  document.getElementById('r-dist').textContent = p.cum_nm.toFixed(0);
+  document.getElementById('r-pres').textContent = p.pres;
+
+  // Live key area: TWA, AWA, and the forward-shift delta
+  document.getElementById('live-twa').textContent = `${p.twa_abs}°${p.twa_side}`;
+  document.getElementById('live-awa').textContent = `${awaAbs}°${awaSide}`;
+  const delta = Math.abs(p.twa) - Math.abs(p.awa);
+  const sign = delta > 0 ? '+' : (delta < 0 ? '−' : '');
+  document.getElementById('live-delta').textContent = `${sign}${Math.abs(Math.round(delta))}°`;
+
+  const x = xScale(p.ts_ms);
+  cursor.setAttribute('x1', x); cursor.setAttribute('x2', x);
+  cursor.setAttribute('opacity', 1);
+  cDotTws.setAttribute('cx', x); cDotTws.setAttribute('cy', yScale(p.tws));  cDotTws.setAttribute('opacity', 1);
+  cDotGust.setAttribute('cx', x); cDotGust.setAttribute('cy', yScale(p.gust)); cDotGust.setAttribute('opacity', 0.9);
+  if (p.sog !== null) {
+    cDotSog.setAttribute('cx', x); cDotSog.setAttribute('cy', yScale(p.sog)); cDotSog.setAttribute('opacity', 1);
+  } else { cDotSog.setAttribute('opacity', 0); }
+}
+
+// ---------- Toggles ----------
+document.querySelectorAll('#modeToggle button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#modeToggle button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    arrowMode = btn.dataset.mode;
+    if (arrowMode === 'apparent') {
+      document.getElementById('modeLabel').textContent = 'Apparent wind';
+      document.getElementById('modeRefLabel').textContent = 'boat-relative · bow ↑ · arrow head blows downwind';
+    } else {
+      document.getElementById('modeLabel').textContent = 'True wind';
+      document.getElementById('modeRefLabel').textContent = 'compass · N ↑ · arrows blow downwind';
+    }
+    buildIndicators(arrowMode);
+    setReadout(currentIdx);
+  });
+});
+
+// Series legend
+const seriesNodes = () => ({
+  tws:  [twsLineEl, twsAreaEl],
+  gust: [gustEl],
+  sog:  [sogEl]
+});
+function applyLegend() {
+  const map = seriesNodes();
+  document.querySelectorAll('#legend button').forEach(btn => {
+    const key = btn.dataset.series;
+    const isActive = btn.classList.contains('active');
+    map[key].forEach(node => { if (node) node.style.display = isActive ? '' : 'none'; });
+  });
+}
+document.querySelectorAll('#legend button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    btn.classList.toggle('active');
+    btn.classList.toggle('off', !btn.classList.contains('active'));
+    applyLegend();
+  });
+});
+
+// ---------- File upload ----------
+function showError(msg) {
+  const box = document.getElementById('errBox');
+  box.textContent = msg;
+  box.style.display = 'block';
+  setTimeout(() => { box.style.display = 'none'; }, 6000);
+}
+document.getElementById('gpxFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const text = ev.target.result;
+    const points = parseGPX(text);
+    if (points.length === 0) {
+      showError('No PredictWind-format route points found. The GPX must contain rtept entries with TWS/TWA/etc. encoded in the name field.');
+      return;
+    }
+    DATA = points;
+    precompute(DATA);
+    document.getElementById('modelLabel').textContent = file.name;
+    render();
+    setReadout(Math.min(1, DATA.length-1));
+  };
+  reader.onerror = () => showError('Could not read file.');
+  reader.readAsText(file);
+});
+
+// ---------- Init ----------
+precompute(DATA);
+render();
+setReadout(1);
+</script>
+</body>
+</html>
