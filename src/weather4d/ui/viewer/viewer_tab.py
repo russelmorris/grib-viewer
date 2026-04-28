@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 
 from ...viewer.instruments import Instruments, compute_instruments
-from ...viewer.wind_math import true_to_apparent
 from ...viewer.interpolation import (
     batch_sample_grib,
     interpolate_route,
@@ -30,6 +29,7 @@ from ...viewer.raster_render import (
     render_wind_barbs,
 )
 from ...viewer.types import ActiveSelection, GribFile, RouteFile
+from ...viewer.wind_math import true_to_apparent
 from .chooser_row import ChooserRow
 from .instrument_strip import InstrumentStrip
 from .library_panel import LibraryPanel
