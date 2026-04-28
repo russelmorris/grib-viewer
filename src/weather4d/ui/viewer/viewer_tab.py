@@ -202,6 +202,36 @@ def _build_map_overlays(weather: GribFile, tmpdir: Path) -> list[tuple]:
     return results
 
 
+def _merge_chart_payloads(pw: dict, windy: dict | None) -> dict:
+    """Append Windy points after the PredictWind horizon, drop seam overlap.
+
+    PredictWind ECMWF caps at hour 240 (10d).  Windy (ECMWF detail or ENS)
+    may reach further.  We keep PredictWind for every timestep it covers,
+    and append only Windy timestamps strictly greater than PredictWind's
+    last ts_ms.  If Windy doesn't extend past PW's horizon, return PW
+    unchanged.
+    """
+    if not windy or not windy.get("points"):
+        return pw
+    pw_pts = pw.get("points") or []
+    if not pw_pts:
+        return windy
+
+    last_pw = max(p["ts_ms"] for p in pw_pts)
+    extra = [p for p in windy["points"] if p["ts_ms"] > last_pw]
+    if not extra:
+        return pw
+
+    merged = list(pw_pts) + extra
+    merged.sort(key=lambda p: p["ts_ms"])
+    label = f"{pw['model_label']} + {windy['model_label']}"
+    return {
+        **pw,
+        "model_label": label,
+        "points": merged,
+    }
+
+
 class ViewerTab(QWidget):
     """Top-level Viewer tab. Assembles all sub-widgets and owns the
     `ActiveSelection` state machine."""
@@ -339,6 +369,12 @@ class ViewerTab(QWidget):
             log.info("refresh: building chart payload")
             payload = _build_chart_payload(weather, route)
             if payload:
+                # Optional Windy long-range layer.
+                windy_file = self.chooser_row.selected_windy()
+                if windy_file is not None:
+                    log.info("refresh: building Windy chart payload (%s)", windy_file.label)
+                    windy_payload = _build_chart_payload(windy_file, route)
+                    payload = _merge_chart_payloads(payload, windy_payload)
                 n = len(payload.get("points", []))
                 log.info("refresh: pushing payload to chart (%d points)", n)
                 self.wind_chart.set_data(payload)
