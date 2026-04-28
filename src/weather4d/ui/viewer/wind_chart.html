@@ -379,7 +379,7 @@ function precompute(points) {
 
 // ---------- Layout (computed per render based on DATA) ----------
 const W = 1140, H = 552;
-const M = { top: 70, right: 60, bottom: 38, left: 50 };
+const M = { top: 70, right: 100, bottom: 38, left: 50 };
 const innerW = W - M.left - M.right;
 const innerH = H - M.top - M.bottom;
 const arrowsRowY = M.top - 28;
@@ -412,6 +412,7 @@ let xScale, yScale, tMin, tMax, speed_max;
 let twsLineEl, twsAreaEl, gustEl, sogEl;
 let precipEl, capeEl;
 let capeYScale, cape_max_val;
+let precipYScale;
 let arrowsGroup, indicatorPositions;
 let cursor, cDotTws, cDotGust, cDotSog, cDotPrecip, cDotCape;
 
@@ -455,17 +456,18 @@ function render() {
     fill: '#d6e4ff', 'font-size': 10, 'font-family': 'var(--mono)',
     'letter-spacing': '0.1em' }).textContent = 'kts';
 
-  // CAPE right-axis labels
+  // CAPE right-axis-2 — J/kg, offset further right to clear precip axis.
+  const CAPE_OFFSET = 40;
   cape_max_val = Math.ceil(Math.max(...DATA.map(d => d.cape || 0)) / 100) * 100 || 1000;
   capeYScale = v => M.top + innerH - (v / cape_max_val) * innerH;
   const capeTicks = [0, 250, 500, 1000, 1500, 2000, 3000].filter(v => v <= cape_max_val + 100);
   capeTicks.forEach(v => {
     const y = capeYScale(v);
     if (y < M.top - 2 || y > M.top + innerH + 2) return;
-    el('text', { x: M.left + innerW + 8, y: y + 4, 'text-anchor': 'start',
+    el('text', { x: M.left + innerW + 8 + CAPE_OFFSET, y: y + 4, 'text-anchor': 'start',
       fill: 'var(--cape)', 'font-size': 9, 'font-family': 'var(--mono)', opacity: 0.7 }).textContent = v;
   });
-  el('text', { x: M.left + innerW + 8, y: M.top - 8, 'text-anchor': 'start',
+  el('text', { x: M.left + innerW + 8 + CAPE_OFFSET, y: M.top - 8, 'text-anchor': 'start',
     fill: 'var(--cape)', 'font-size': 10, 'font-family': 'var(--mono)',
     'letter-spacing': '0.1em' }).textContent = 'J/kg';
 
@@ -528,32 +530,36 @@ function render() {
     sogEl = el('path', { d: '', fill: 'none', stroke: '#ffd166', opacity: 0 });
   }
 
-  // Precip bars (faded blue, bottom 15% of plot area)
-  const precip_max = Math.max(5, Math.ceil(Math.max(...DATA.map(d => d.precip || 0))));
+  // Precip right y-axis 1 — mm/h, scale auto-extends.
+  const precipMaxRaw = Math.max(...DATA.map(d => d.precip || 0));
+  const precip_max = Math.max(20, Math.ceil(precipMaxRaw / 5) * 5);
+  precipYScale = v => M.top + innerH - (v / precip_max) * innerH;
+
+  // Right-axis-1 ticks (precip).  Use a small offset away from the CAPE axis.
+  const precipTicks = [0, 5, 10, 15, 20, 30, 40].filter(v => v <= precip_max + 0.001);
+  precipTicks.forEach(v => {
+    const y = precipYScale(v);
+    if (y < M.top - 2 || y > M.top + innerH + 2) return;
+    el('text', { x: M.left + innerW + 8, y: y + 4, 'text-anchor': 'start',
+      fill: 'var(--precip)', 'font-size': 9, 'font-family': 'var(--mono)', opacity: 0.7 }).textContent = v;
+  });
+  el('text', { x: M.left + innerW + 8, y: M.top - 8, 'text-anchor': 'start',
+    fill: 'var(--precip)', 'font-size': 10, 'font-family': 'var(--mono)',
+    'letter-spacing': '0.1em' }).textContent = 'mm/h';
+
   const barWidth = Math.max(2, innerW / DATA.length * 0.6);
   precipEl = el('g', { id: 'precipBars' });
   DATA.forEach(p => {
-    const bh = (p.precip || 0) / precip_max * (innerH * 0.15);
-    if (bh <= 0) return;
+    if (!p.precip || p.precip <= 0) return;
+    const yTop = precipYScale(p.precip);
     el('rect', {
       x: xScale(p.ts_ms) - barWidth / 2,
-      y: M.top + innerH - bh,
+      y: yTop,
       width: barWidth,
-      height: bh,
-      fill: '#4ec9ff',
-      opacity: 0.5
+      height: (M.top + innerH) - yTop,
+      fill: 'var(--precip)',
+      opacity: 0.35
     }, precipEl);
-    if ((p.precip || 0) > 1.0) {
-      el('text', {
-        x: xScale(p.ts_ms),
-        y: M.top + innerH - bh - 3,
-        'text-anchor': 'middle',
-        fill: '#4ec9ff',
-        'font-size': 8,
-        'font-family': 'var(--mono)',
-        opacity: 0.7
-      }, precipEl).textContent = p.precip.toFixed(1);
-    }
   });
 
   // CAPE line on secondary right Y-axis
@@ -751,11 +757,9 @@ function setReadout(idx) {
   } else { cDotSog.setAttribute('opacity', 0); }
 
   const precipBtn = document.querySelector('#legend button[data-series="precip"]');
-  if (p.precip != null && precipBtn && precipBtn.classList.contains('active')) {
-    const precip_max_cur = Math.max(5, Math.ceil(Math.max(...DATA.map(d => d.precip || 0))));
-    const bh = (p.precip || 0) / precip_max_cur * (innerH * 0.15);
+  if (p.precip != null && precipBtn && precipBtn.classList.contains('active') && precipYScale) {
     cDotPrecip.setAttribute('cx', x);
-    cDotPrecip.setAttribute('cy', M.top + innerH - bh);
+    cDotPrecip.setAttribute('cy', precipYScale(p.precip));
     cDotPrecip.setAttribute('opacity', 0.9);
   } else { cDotPrecip.setAttribute('opacity', 0); }
 
