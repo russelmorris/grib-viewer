@@ -254,6 +254,7 @@
         <button class="sog active" data-series="sog"><span class="swatch"></span>SOG</button>
         <button class="precip off" data-series="precip"><span class="swatch"></span>Precip (mm/h)</button>
         <button class="cape off" data-series="cape"><span class="swatch"></span>CAPE (J/kg)</button>
+        <button class="convective off" data-series="convective"><span class="swatch" style="background:linear-gradient(90deg,var(--precip) 50%,var(--cape) 50%)"></span>⛈ Precip + CAPE</button>
       </div>
       <div class="meta">
         <span>Total <strong id="m-dist">--</strong></span>
@@ -808,14 +809,27 @@ function applyLegend() {
   const map = seriesNodes();
   document.querySelectorAll('#legend button').forEach(btn => {
     const key = btn.dataset.series;
+    if (!map[key]) return;  // skip synthetic buttons (e.g. convective) that have no own series node
     const isActive = btn.classList.contains('active');
     map[key].forEach(node => { if (node) node.style.display = isActive ? '' : 'none'; });
   });
 }
 document.querySelectorAll('#legend button').forEach(btn => {
   btn.addEventListener('click', () => {
-    btn.classList.toggle('active');
-    btn.classList.toggle('off', !btn.classList.contains('active'));
+    if (btn.dataset.series === 'convective') {
+      // Determine new target state: if convective is currently off, turn both on; otherwise turn both off.
+      const turningOn = btn.classList.contains('off');
+      const precipBtn = document.querySelector('#legend button[data-series="precip"]');
+      const capeBtn   = document.querySelector('#legend button[data-series="cape"]');
+      [precipBtn, capeBtn, btn].forEach(b => {
+        if (!b) return;
+        b.classList.toggle('active', turningOn);
+        b.classList.toggle('off', !turningOn);
+      });
+    } else {
+      btn.classList.toggle('active');
+      btn.classList.toggle('off', !btn.classList.contains('active'));
+    }
     applyLegend();
   });
 });
