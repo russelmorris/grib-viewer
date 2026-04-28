@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
@@ -114,3 +115,61 @@ def _great_circle_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
     dlon = radians(lon2 - lon1)
     a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2) ** 2
     return 2 * _R_NM * asin(sqrt(a))
+
+
+def densify_route(route: RouteFile, *, max_leg_nm: float = 30.0) -> RouteFile:
+    """Recursively bisect any leg longer than ``max_leg_nm``.
+
+    Inserted midpoints are linear-interpolated in lat/lon and time, COG is
+    carried from the parent leg, TWD is linear-interpolated, and the new
+    waypoints are tagged ``synthetic=True``. Original waypoints are preserved
+    bit-identically (same lat/lon/time/synthetic=False) and remain a
+    subsequence of the densified route.
+
+    The returned ``RouteFile`` keeps the same path/label/source_model/
+    departure/eta and recomputes ``total_nm`` from the densified leg sum
+    (which equals the original within floating-point because midpoints lie
+    on the chord, not the great circle — see note below).
+    """
+    if not route.waypoints or len(route.waypoints) < 2:
+        return route
+
+    densified: list[Waypoint] = [route.waypoints[0]]
+    for a, b in zip(route.waypoints[:-1], route.waypoints[1:], strict=True):
+        densified.extend(_bisect_until(a, b, max_leg_nm))
+        densified.append(b)
+
+    # Recompute total_nm from the (now-finer) leg sum.
+    total = 0.0
+    for x, y in zip(densified[:-1], densified[1:], strict=True):
+        total += _great_circle_nm(x.lat, x.lon, y.lat, y.lon)
+
+    return replace(route, waypoints=tuple(densified), total_nm=total)
+
+
+def _bisect_until(a: Waypoint, b: Waypoint, max_leg_nm: float) -> list[Waypoint]:
+    """Return the synthetic midpoints needed so every sub-leg ≤ max_leg_nm.
+    Excludes the endpoints — caller appends them."""
+    d = _great_circle_nm(a.lat, a.lon, b.lat, b.lon)
+    if d <= max_leg_nm:
+        return []
+    mid = _midpoint(a, b)
+    left = _bisect_until(a, mid, max_leg_nm)
+    right = _bisect_until(mid, b, max_leg_nm)
+    return [*left, mid, *right]
+
+
+def _midpoint(a: Waypoint, b: Waypoint) -> Waypoint:
+    """Linear midpoint in lat/lon/time. COG inherited from `a` (leg-constant);
+    TWD linear-interpolated between endpoints."""
+    return Waypoint(
+        lat=(a.lat + b.lat) / 2.0,
+        lon=(a.lon + b.lon) / 2.0,
+        time=a.time + (b.time - a.time) / 2,
+        cog_deg=a.cog_deg,
+        twd_deg=(a.twd_deg + b.twd_deg) / 2.0,
+        tws_kt_baked=(a.tws_kt_baked + b.tws_kt_baked) / 2.0,
+        twa_baked=a.twa_baked,  # qualitative tag — keep parent
+        pres_hpa_baked=(a.pres_hpa_baked + b.pres_hpa_baked) / 2.0,
+        synthetic=True,
+    )

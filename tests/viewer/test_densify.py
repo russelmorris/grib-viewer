@@ -57,7 +57,7 @@ def test_single_long_leg_bisects():
         _wp(0.0, 0.0, _T0),
         _wp(1.0, 0.0, _T0 + timedelta(hours=10)),
     )
-    out = densify_route(r, max_leg_nm=30.0)
+    out = densify_route(r, max_leg_nm=31.0)  # 1deg lat = 60.04nm; halves are 30.02nm
     assert len(out.waypoints) == 3
     assert out.waypoints[0].synthetic is False
     assert out.waypoints[1].synthetic is True
