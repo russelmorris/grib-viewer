@@ -174,30 +174,45 @@ class WindySession:
         log.info("captured token2 (length %d)", len(self.token2))
 
     def fetch_json(self, url: str) -> dict:
-        """Issue a GET against ``url`` from the windy.com page origin and
-        return the parsed JSON.  Handles Windy's base64-wrapped responses
-        transparently — callers downstream (parse_point_forecast) accept
-        either form, so we just return the decoded JSON dict either way.
+        """Issue a GET against ``url`` and return the parsed JSON.
+
+        Uses ``httpx`` directly with cookies extracted from the Camoufox
+        session, NOT the in-page ``fetch()`` API.  This is because browser
+        fetch silently filters the magic ``Accept: application/json
+        binary/hcacac$indd299`` header value (it's not a valid MIME), and
+        WITHOUT that header the forecast endpoint returns only the truncated
+        5.5-day window.  WITH that header (which Windy's own frontend emits
+        from a non-fetch code path), the same URL returns the full 15-day
+        timeseries.  Reverse-engineered from the live web app on 2026-04-28.
+
+        Handles both raw-JSON and base64-wrapped JSON responses.
         """
+        import httpx
+
         page = self._require_page()
-        resp = page.evaluate(f"""
-            async () => {{
-                const r = await fetch({json.dumps(url)}, {{
-                    method: 'GET', credentials: 'include',
-                    headers: {{ 'Accept': 'application/json' }},
-                }});
-                const t = await r.text();
-                return {{ status: r.status, body: t }};
-            }}
-        """)
-        if resp["status"] >= 400:
-            raise RuntimeError(f"windy fetch {resp['status']}: {resp['body'][:200]}")
-        body = resp["body"].strip()
-        # Heuristic: try plain JSON first; if it fails, base64-decode.
+        cookies = {c["name"]: c["value"] for c in page.context.cookies()}
+        headers = {
+            "Accept": "application/json binary/hcacac$indd299",
+            "Accept-Language": "en-US,en;q=0.5",
+            "Origin": "https://www.windy.com",
+            "Referer": "https://www.windy.com/",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) "
+                "Gecko/20100101 Firefox/135.0"
+            ),
+        }
+        with httpx.Client(cookies=cookies, headers=headers, timeout=30.0,
+                           follow_redirects=False) as client:
+            r = client.get(url)
+        if r.status_code >= 400:
+            raise RuntimeError(
+                f"windy fetch {r.status_code}: {r.text[:200]}"
+            )
+        body = r.content.strip()
         try:
             return json.loads(body)
         except Exception:
-            pad = "=" * (-len(body) % 4)
+            pad = b"=" * (-len(body) % 4)
             return json.loads(base64.urlsafe_b64decode(body + pad))
 
     def _require_page(self):

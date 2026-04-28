@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QWidget
 
@@ -36,8 +38,11 @@ class ChooserRow(QWidget):
         self.route_combo = QComboBox()
         layout.addWidget(self.route_combo, 1)
 
-        layout.addWidget(QLabel("Long-range:"))
+        self.windy_label = QLabel("Long-range:")
+        self.windy_label.setVisible(False)
+        layout.addWidget(self.windy_label)
         self.windy_combo = QComboBox()
+        self.windy_combo.setVisible(False)
         layout.addWidget(self.windy_combo, 1)
 
         for combo in (self.weather_combo, self.waves_combo, self.route_combo):
@@ -56,6 +61,10 @@ class ChooserRow(QWidget):
         self._reload(self.weather_combo, weather)
         self._reload(self.waves_combo, waves_currents)
         self._reload(self.route_combo, routes)
+
+        windy_enabled = os.environ.get("WEATHER4D_WINDY_BETA") == "1"
+        self.windy_label.setVisible(windy_enabled)
+        self.windy_combo.setVisible(windy_enabled)
 
         self.windy_combo.blockSignals(True)
         self.windy_combo.clear()
