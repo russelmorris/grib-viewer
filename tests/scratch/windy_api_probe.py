@@ -148,6 +148,42 @@ def main() -> int:
                 except Exception as e:
                     log(f"    failed: {e}")
 
+            # Capture one real ECMWF point-forecast response for fixture use.
+            # Replay an obfuscated URL we already captured during the click sniff.
+            log("dumping real ECMWF point-forecast for fixture...")
+            try:
+                # The obfuscated point-forecast URL starts with the base64 of
+                # "forecast" → "Zm9yZWNhc3Q".  That uniquely identifies it
+                # among the many node.windy.com requests captured per page load.
+                pf = next(
+                    (c for c in captured
+                     if "node.windy.com/Zm9yZWNhc3Q/" in (c.get("url") or "")),
+                    None,
+                )
+                if pf is not None:
+                    url = pf["url"]
+                    log(f"  replaying captured PF URL (truncated): {url[:140]}...")
+                    resp = page.evaluate(f"""
+                        async () => {{
+                            const r = await fetch({json.dumps(url)}, {{
+                                method: 'GET', credentials: 'include',
+                            }});
+                            return {{ status: r.status, body: await r.text() }};
+                        }}
+                    """)
+                    log(f"  PF status={resp['status']}, body bytes={len(resp['body'])}")
+                    if resp["status"] == 200:
+                        fixture_dir = Path(__file__).resolve().parents[1] / "fixtures" / "windy"
+                        fixture_dir.mkdir(parents=True, exist_ok=True)
+                        (fixture_dir / "point_forecast_sample.json").write_text(
+                            resp["body"], encoding="utf-8"
+                        )
+                        log(f"  wrote fixture to {fixture_dir / 'point_forecast_sample.json'}")
+                else:
+                    log("  no node.windy.com forecast URL in captured list")
+            except Exception as e:
+                log(f"  PF capture failed: {e}")
+
             # Grab the cookies for design-doc reference.
             cookies = ctx.cookies()
             (OUT / "cookies_after_probe.json").write_text(
