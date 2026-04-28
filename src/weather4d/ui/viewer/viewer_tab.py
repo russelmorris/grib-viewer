@@ -228,6 +228,7 @@ class ViewerTab(QWidget):
 
         self.chooser_row = ChooserRow()
         self.chooser_row.selection_changed.connect(self._refresh_from_selection)
+        self.chooser_row.request_windy_fetch.connect(self._fetch_windy)
         right_layout.addWidget(self.chooser_row)
 
         self.instrument_strip = InstrumentStrip()
@@ -303,9 +304,16 @@ class ViewerTab(QWidget):
     # --- internals ---
 
     def _repopulate_choosers(self) -> None:
+        all_gribs = list(self.library_panel.library.gribs)
+        windy = [
+            g for g in all_gribs
+            if "_windy_cache" in g.path.as_posix() or "windy" in g.label.lower()
+        ]
+        non_windy = [g for g in all_gribs if g not in windy]
         self.chooser_row.populate(
-            gribs=list(self.library_panel.library.gribs),
+            gribs=non_windy,
             routes=list(self.library_panel.library.routes),
+            windy_files=windy,
         )
 
     def _refresh_from_selection(self) -> None:
@@ -361,6 +369,53 @@ class ViewerTab(QWidget):
             return
         self.instrument_strip.update(inst)
         self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
+
+    def _fetch_windy(self) -> None:
+        """Fetch Windy ECMWF point-forecasts for the currently selected route.
+        Runs synchronously with a wait cursor (typical 50-waypoint route ~13s)."""
+        import os
+        from datetime import UTC
+        from datetime import datetime as _dt
+
+        from ...sources.windy_point import fetch_route_forecast, write_route_forecast_nc
+        from ...sources.windy_session import WindySession
+
+        sel = self._selection
+        if sel.route is None:
+            log.warning("Windy fetch requested with no route selected")
+            return
+
+        user = os.environ.get("WINDY_USER")
+        pwd = os.environ.get("WINDY_PASS")
+        if not user or not pwd:
+            log.error("WINDY_USER / WINDY_PASS env vars not set; cannot fetch")
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            run = _dt.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            waypoints = [(wp.lat, wp.lon) for wp in sel.route.waypoints]
+            with WindySession(username=user, password=pwd, headless=True) as sess:
+                sess.ensure_logged_in()
+                results = fetch_route_forecast(
+                    session=sess, waypoints=waypoints, run=run,
+                )
+
+            cache_dir = sel.route.path.parent / "_windy_cache"
+            run_tag = run.strftime("%Y%m%dT%H%MZ")
+            stem = sel.route.path.stem
+            out_path = cache_dir / f"{stem}_{run_tag}_ecmwf.nc"
+            write_route_forecast_nc(
+                out_path, waypoint_forecasts=results, run=run,
+                model_label="ecmwf-ens",
+            )
+            log.info("Windy fetch wrote %s", out_path)
+
+            # Re-register through the Library so the new file appears in the
+            # long-range dropdown.
+            self.library_panel.library.add_file(out_path)
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _on_chart_hover(self, ts_ms: int) -> None:
         """Hover handler — fast path, NO cfgrib calls per frame.
