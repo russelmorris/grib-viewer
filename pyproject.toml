@@ -18,6 +18,8 @@ dependencies = [
     "pyqtgraph>=0.13",
     "watchdog>=4",
     "xarray>=2024.3",
+    "camoufox>=0.4",
+    "netcdf4>=1.6",
 ]
 
 [project.optional-dependencies]
