@@ -110,6 +110,42 @@ Workarounds being considered:
 
 The chart, route polyline, and boat marker all work fine without the rasters; the map is currently OSM tiles + route line + boat icon only.
 
+## Phase 2.2 highlights — `v0.3.0`
+
+Three user-visible changes:
+
+1. **Route densification.** Any PredictWind GPX leg longer than 30 nm is
+   recursively bisected on load. Synthetic midpoints get
+   ``Waypoint.synthetic=True`` for introspection; the on-disk GPX is
+   untouched. Densified routes feed every downstream consumer (chart,
+   map polyline, instrument strip).
+2. **Chart sizing presets.** Three buttons above the chart — ``Map ▣``,
+   ``50/50``, ``Chart ▣`` — snap the chart-vs-map splitter. ``Ctrl+1``
+   / ``Ctrl+2`` / ``Ctrl+3`` are equivalent. Last-used preset persists
+   across sessions in ``config.json``.
+3. **Dual right y-axis on the wind chart.** Precip is now on its own
+   ``mm/h`` axis on the right edge; CAPE is on its own ``J/kg`` axis
+   slightly further out. The ⛈ ``Precip + CAPE`` button toggles both at
+   once. Neither layer distorts the wind/SOG scale anymore.
+
+### Windy long-range — BETA, hidden by default
+
+Phase 2.2 includes a fully-wired pipeline for fetching Windy ECMWF
+point-forecasts (Camoufox-driven login → base64-obfuscated URL builder →
+JSON parser → per-route NetCDF cache → chart-payload merger). It works
+end-to-end against the live Windy API and is gated on a Windy Premium
+subscription.
+
+The catch: the per-point endpoint currently truncates responses to ~5.5
+days for tokens minted by a headless session, regardless of the magic
+``Accept`` header that unlocks the full 15 days for browser-elevated
+tokens. Until the elevation trigger is reverse-engineered, this feature
+adds no horizon past PredictWind's 10-day ECMWF coverage.
+
+The dropdown is therefore hidden unless you set
+``WEATHER4D_WINDY_BETA=1`` in your environment. Set ``WINDY_USER`` and
+``WINDY_PASS`` to enable the live fetch flow.
+
 ## ECMWF Open Data outputs
 
 The ECMWF Open Data free endpoint does not support server-side bbox. The downloader fetches the full global GRIB, slices it locally with `cfgrib`+`xarray`, and writes the sliced result as **NetCDF** (`.nc`) — the GRIB writer is not available in the Python ecosystem. NOAA outputs remain as `.grib2` per their respective servers.
