@@ -9,14 +9,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QHBoxLayout,
+    QPushButton,
     QScrollArea,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
+from ... import config
 from ...viewer.instruments import Instruments, compute_instruments
 from ...viewer.interpolation import (
     batch_sample_grib,
@@ -33,6 +37,7 @@ from ...viewer.wind_math import true_to_apparent
 from .chooser_row import ChooserRow
 from .instrument_strip import InstrumentStrip
 from .library_panel import LibraryPanel
+from .splitter_presets import preset_sizes
 from .viewer_map import ViewerMap
 from .wind_chart import WindChart
 
@@ -228,12 +233,33 @@ class ViewerTab(QWidget):
         self.instrument_strip = InstrumentStrip()
         right_layout.addWidget(self.instrument_strip)
 
-        # Chart needs ~700 px to render the SVG + readout panel + arrow row
-        # + footer + keybar at their natural sizes (HTML viewBox is 1140×460
-        # ≈ 2.48:1 aspect; chrome adds ~260 px). Split the remaining vertical
-        # space between chart and map via a QSplitter so the user can drag
-        # the divider; fall back to a QScrollArea so a tall content region
-        # is still reachable when the window is short.
+        # Chart sizing presets — buttons + keyboard shortcuts cycle/snap.
+        # A QSplitter divides chart and map; a QScrollArea wraps it so the
+        # content region remains reachable on short windows.
+        preset_row = QWidget()
+        preset_layout = QHBoxLayout(preset_row)
+        preset_layout.setContentsMargins(8, 4, 8, 4)
+        preset_layout.setSpacing(6)
+        preset_layout.addStretch(1)
+
+        self._cfg = config.load()
+        self._splitter_preset = self._cfg.splitter_preset
+
+        def _make_btn(label: str, key: str) -> QPushButton:
+            btn = QPushButton(label)
+            btn.setFlat(True)
+            btn.setFixedHeight(22)
+            btn.clicked.connect(lambda _checked=False, k=key: self._apply_preset(k))
+            return btn
+
+        self._btn_map_full = _make_btn("Map ▣", "map_full")
+        self._btn_5050     = _make_btn("50/50", "50_50")
+        self._btn_chart    = _make_btn("Chart ▣", "chart_full")
+        for b in (self._btn_map_full, self._btn_5050, self._btn_chart):
+            preset_layout.addWidget(b)
+
+        right_layout.addWidget(preset_row)
+
         self.wind_chart = WindChart()
         self.wind_chart.hover_changed.connect(self._on_chart_hover)
         self.wind_chart.setMinimumHeight(800)
@@ -241,12 +267,18 @@ class ViewerTab(QWidget):
         self.viewer_map = ViewerMap()
         self.viewer_map.setMinimumHeight(320)
 
-        chart_map_splitter = QSplitter(Qt.Orientation.Vertical)
-        chart_map_splitter.addWidget(self.wind_chart)
-        chart_map_splitter.addWidget(self.viewer_map)
-        chart_map_splitter.setStretchFactor(0, 0)
-        chart_map_splitter.setStretchFactor(1, 1)
-        chart_map_splitter.setSizes([840, 400])
+        self._chart_map_splitter = QSplitter(Qt.Orientation.Vertical)
+        self._chart_map_splitter.addWidget(self.wind_chart)
+        self._chart_map_splitter.addWidget(self.viewer_map)
+        self._chart_map_splitter.setStretchFactor(0, 1)
+        self._chart_map_splitter.setStretchFactor(1, 1)
+
+        chart_map_splitter = self._chart_map_splitter
+
+        # Keyboard shortcuts: Ctrl+1 / Ctrl+2 / Ctrl+3
+        for seq, key in (("Ctrl+1", "map_full"), ("Ctrl+2", "50_50"), ("Ctrl+3", "chart_full")):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(lambda k=key: self._apply_preset(k))
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -382,3 +414,22 @@ class ViewerTab(QWidget):
             pos=(float(p["lat"]), float(p["lon"])),
             cog=cog,
         )
+
+    def _apply_preset(self, preset: str) -> None:
+        """Snap the chart/map splitter to a named preset and persist."""
+        sp = self._chart_map_splitter
+        total = sum(sp.sizes()) or sp.height() or 1240
+        sp.setSizes(preset_sizes(preset, total=total))
+        self._splitter_preset = preset
+        self._cfg.splitter_preset = preset
+        try:
+            config.save(self._cfg)
+        except OSError as e:
+            log.warning("config.save failed: %s", e)
+
+    def showEvent(self, event):  # noqa: N802 — Qt naming
+        """Apply the persisted preset once the widget has its real size."""
+        super().showEvent(event)
+        if not getattr(self, "_preset_applied", False):
+            self._apply_preset(self._splitter_preset)
+            self._preset_applied = True
