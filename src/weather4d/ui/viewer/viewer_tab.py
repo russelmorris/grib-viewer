@@ -135,6 +135,12 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
         if msl is not None:
             pres = int(round(msl / 100))
 
+        prate = next((vals[k] for k in ("prate",) if k in vals), None)
+        precip = round(prate * 3600, 2) if prate is not None else None
+
+        cape_raw = next((vals[k] for k in ("cape", "CAPE") if k in vals), None)
+        cape = round(cape_raw, 0) if cape_raw is not None else None
+
         points.append({
             "lat": lat,
             "lon": lon,
@@ -146,6 +152,8 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
             "twa_abs": abs(int(twa)),
             "twa_side": "S" if twa >= 0 else "P",
             "pres": pres,
+            "precip": precip,
+            "cape": cape,
             "brg": cog,
             "sog": sog,
             "leg_nm": 0,
@@ -228,7 +236,7 @@ class ViewerTab(QWidget):
         # is still reachable when the window is short.
         self.wind_chart = WindChart()
         self.wind_chart.hover_changed.connect(self._on_chart_hover)
-        self.wind_chart.setMinimumHeight(660)
+        self.wind_chart.setMinimumHeight(800)
 
         self.viewer_map = ViewerMap()
         self.viewer_map.setMinimumHeight(320)
@@ -238,7 +246,7 @@ class ViewerTab(QWidget):
         chart_map_splitter.addWidget(self.viewer_map)
         chart_map_splitter.setStretchFactor(0, 0)
         chart_map_splitter.setStretchFactor(1, 1)
-        chart_map_splitter.setSizes([700, 400])
+        chart_map_splitter.setSizes([840, 400])
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)

@@ -18,6 +18,8 @@
     --gust: #4ec9ff;
     --sog: #ffd166;
     --pres: #ff7eb6;
+    --precip: #4ec9ff;
+    --cape: #ff9f43;
     --port: #ef4444;
     --stbd: #4ade80;
     --shadow: 0 8px 32px rgba(0,0,0,.5);
@@ -132,6 +134,8 @@
     height: 2px;
   }
   .legend button.sog .swatch { background: var(--sog); }
+  .legend button.precip .swatch { background: var(--precip); height: 6px; opacity: 0.5; }
+  .legend button.cape .swatch { background: var(--cape); }
   .legend button.off { opacity: 0.4; }
   .meta { font-family: var(--mono); display: flex; gap: 18px; }
   .meta span { color: var(--muted); }
@@ -240,7 +244,7 @@
     </div>
 
     <div class="chart-host">
-      <svg id="chart" viewBox="0 0 1140 460" preserveAspectRatio="xMidYMid meet"></svg>
+      <svg id="chart" viewBox="0 0 1140 552" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
 
     <div class="footer">
@@ -248,6 +252,8 @@
         <button class="tws active" data-series="tws"><span class="swatch"></span>True Wind Speed</button>
         <button class="gust active" data-series="gust"><span class="swatch"></span>Gust (est.)</button>
         <button class="sog active" data-series="sog"><span class="swatch"></span>SOG</button>
+        <button class="precip off" data-series="precip"><span class="swatch"></span>Precip (mm/h)</button>
+        <button class="cape off" data-series="cape"><span class="swatch"></span>CAPE (J/kg)</button>
       </div>
       <div class="meta">
         <span>Total <strong id="m-dist">--</strong></span>
@@ -372,8 +378,8 @@ function precompute(points) {
 }
 
 // ---------- Layout (computed per render based on DATA) ----------
-const W = 1140, H = 460;
-const M = { top: 70, right: 30, bottom: 38, left: 50 };
+const W = 1140, H = 552;
+const M = { top: 70, right: 60, bottom: 38, left: 50 };
 const innerW = W - M.left - M.right;
 const innerH = H - M.top - M.bottom;
 const arrowsRowY = M.top - 28;
@@ -404,8 +410,10 @@ let currentIdx = 1;
 // References to element groups, refreshed each render
 let xScale, yScale, tMin, tMax, speed_max;
 let twsLineEl, twsAreaEl, gustEl, sogEl;
+let precipEl, capeEl;
+let capeYScale, cape_max_val;
 let arrowsGroup, indicatorPositions;
-let cursor, cDotTws, cDotGust, cDotSog;
+let cursor, cDotTws, cDotGust, cDotSog, cDotPrecip, cDotCape;
 
 function render() {
   if (!DATA || DATA.length === 0) return;
@@ -446,6 +454,20 @@ function render() {
   el('text', { x: M.left - 8, y: M.top - 8, 'text-anchor': 'end',
     fill: '#d6e4ff', 'font-size': 10, 'font-family': 'var(--mono)',
     'letter-spacing': '0.1em' }).textContent = 'kts';
+
+  // CAPE right-axis labels
+  cape_max_val = Math.ceil(Math.max(...DATA.map(d => d.cape || 0)) / 100) * 100 || 1000;
+  capeYScale = v => M.top + innerH - (v / cape_max_val) * innerH;
+  const capeTicks = [0, 250, 500, 1000, 1500, 2000, 3000].filter(v => v <= cape_max_val + 100);
+  capeTicks.forEach(v => {
+    const y = capeYScale(v);
+    if (y < M.top - 2 || y > M.top + innerH + 2) return;
+    el('text', { x: M.left + innerW + 8, y: y + 4, 'text-anchor': 'start',
+      fill: 'var(--cape)', 'font-size': 9, 'font-family': 'var(--mono)', opacity: 0.7 }).textContent = v;
+  });
+  el('text', { x: M.left + innerW + 8, y: M.top - 8, 'text-anchor': 'start',
+    fill: 'var(--cape)', 'font-size': 10, 'font-family': 'var(--mono)',
+    'letter-spacing': '0.1em' }).textContent = 'J/kg';
 
   // X-axis day grid
   const dayMs = 24 * 3600 * 1000;
@@ -506,6 +528,44 @@ function render() {
     sogEl = el('path', { d: '', fill: 'none', stroke: '#ffd166', opacity: 0 });
   }
 
+  // Precip bars (faded blue, bottom 15% of plot area)
+  const precip_max = Math.max(5, Math.ceil(Math.max(...DATA.map(d => d.precip || 0))));
+  const barWidth = Math.max(2, innerW / DATA.length * 0.6);
+  precipEl = el('g', { id: 'precipBars' });
+  DATA.forEach(p => {
+    const bh = (p.precip || 0) / precip_max * (innerH * 0.15);
+    if (bh <= 0) return;
+    el('rect', {
+      x: xScale(p.ts_ms) - barWidth / 2,
+      y: M.top + innerH - bh,
+      width: barWidth,
+      height: bh,
+      fill: '#4ec9ff',
+      opacity: 0.5
+    }, precipEl);
+    if ((p.precip || 0) > 1.0) {
+      el('text', {
+        x: xScale(p.ts_ms),
+        y: M.top + innerH - bh - 3,
+        'text-anchor': 'middle',
+        fill: '#4ec9ff',
+        'font-size': 8,
+        'font-family': 'var(--mono)',
+        opacity: 0.7
+      }, precipEl).textContent = p.precip.toFixed(1);
+    }
+  });
+
+  // CAPE line on secondary right Y-axis
+  const capePoints = DATA.filter(p => p.cape != null);
+  if (capePoints.length > 1) {
+    const capePathD = capePoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${capeYScale(p.cape)}`).join(' ');
+    capeEl = el('path', { d: capePathD, fill: 'none', stroke: 'var(--cape)',
+      'stroke-width': 1.8, opacity: 0.85, 'stroke-linecap': 'round' });
+  } else {
+    capeEl = el('path', { d: '', fill: 'none', stroke: 'var(--cape)', opacity: 0 });
+  }
+
   // Arrows
   arrowsGroup = el('g', { id: 'arrowsRow' });
   indicatorPositions = [];
@@ -525,6 +585,10 @@ function render() {
   cDotGust = el('circle', { cx: 0, cy: 0, r: 3.5, fill: '#4ec9ff',
     stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
   cDotSog  = el('circle', { cx: 0, cy: 0, r: 4, fill: '#ffd166',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+  cDotPrecip = el('circle', { cx: 0, cy: 0, r: 3.5, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+  cDotCape = el('circle', { cx: 0, cy: 0, r: 4, fill: 'var(--cape)',
     stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
 
   // Hit area
@@ -686,6 +750,22 @@ function setReadout(idx) {
     cDotSog.setAttribute('cx', x); cDotSog.setAttribute('cy', yScale(p.sog)); cDotSog.setAttribute('opacity', 1);
   } else { cDotSog.setAttribute('opacity', 0); }
 
+  const precipBtn = document.querySelector('#legend button[data-series="precip"]');
+  if (p.precip != null && precipBtn && precipBtn.classList.contains('active')) {
+    const precip_max_cur = Math.max(5, Math.ceil(Math.max(...DATA.map(d => d.precip || 0))));
+    const bh = (p.precip || 0) / precip_max_cur * (innerH * 0.15);
+    cDotPrecip.setAttribute('cx', x);
+    cDotPrecip.setAttribute('cy', M.top + innerH - bh);
+    cDotPrecip.setAttribute('opacity', 0.9);
+  } else { cDotPrecip.setAttribute('opacity', 0); }
+
+  const capeBtn = document.querySelector('#legend button[data-series="cape"]');
+  if (p.cape != null && capeBtn && capeBtn.classList.contains('active') && capeYScale) {
+    cDotCape.setAttribute('cx', x);
+    cDotCape.setAttribute('cy', capeYScale(p.cape));
+    cDotCape.setAttribute('opacity', 0.9);
+  } else { cDotCape.setAttribute('opacity', 0); }
+
   // Notify Qt-side listeners (e.g. InstrumentStrip) of the hover ts_ms.
   if (bridgeRef && DATA[idx]) {
     bridgeRef.notifyHover(DATA[idx].ts_ms);
@@ -714,9 +794,11 @@ document.querySelectorAll('#modeToggle button').forEach(btn => {
 
 // Series legend
 const seriesNodes = () => ({
-  tws:  [twsLineEl, twsAreaEl],
-  gust: [gustEl],
-  sog:  [sogEl]
+  tws:    [twsLineEl, twsAreaEl],
+  gust:   [gustEl],
+  sog:    [sogEl],
+  precip: [precipEl],
+  cape:   [capeEl]
 });
 function applyLegend() {
   const map = seriesNodes();
