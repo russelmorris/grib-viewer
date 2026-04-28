@@ -39,6 +39,7 @@ class Waypoint:
     tws_kt_baked: float
     twa_baked: str
     pres_hpa_baked: float
+    synthetic: bool = False
 
 
 @dataclass(frozen=True)
