@@ -15,9 +15,15 @@ from __future__ import annotations
 import base64
 import json as _json
 import math as _math
+import time as _time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime as _datetime
+from pathlib import Path
 from typing import Any
+
+import numpy as np
+import xarray as xr
 
 _HOST = "https://node.windy.com"
 
@@ -191,3 +197,99 @@ def parse_point_forecast(raw: bytes | str | dict) -> PointForecast:
     model = str(header.get("model", "unknown"))
 
     return PointForecast(times=times, variables=variables, run=run, model=model)
+
+
+def write_route_forecast_nc(
+    out_path: Path,
+    *,
+    waypoint_forecasts: Iterable[tuple[float, float, PointForecast]],
+    run: _datetime,
+    model_label: str,
+) -> None:
+    """Write the per-waypoint Windy forecast to a NetCDF.
+
+    Layout:
+      dims:   time, waypoint
+      coords: time (UTC), waypoint_lat (waypoint,), waypoint_lon (waypoint,)
+      vars:   one per canonical short-name in PointForecast.variables, shape
+              (waypoint, time).
+    """
+    items = list(waypoint_forecasts)
+    if not items:
+        raise ValueError("no waypoint forecasts to write")
+
+    # Use the first PF's time axis as canonical; assume all are aligned.
+    base = items[0][2]
+    times_np = np.array(
+        [t.replace(tzinfo=None) for t in base.times], dtype="datetime64[ns]"
+    )
+    n_t = len(times_np)
+    n_w = len(items)
+
+    lats = np.array([lat for lat, _, _ in items], dtype="float64")
+    lons = np.array([lon for _, lon, _ in items], dtype="float64")
+
+    var_keys = sorted({k for _, _, pf in items for k in pf.variables})
+    data_vars = {}
+    for key in var_keys:
+        arr = np.full((n_w, n_t), np.nan, dtype="float32")
+        for i, (_, _, pf) in enumerate(items):
+            if key in pf.variables and len(pf.variables[key]) == n_t:
+                arr[i, :] = pf.variables[key]
+        data_vars[key] = (("waypoint", "time"), arr)
+
+    ds = xr.Dataset(
+        data_vars=data_vars,
+        coords={
+            "time": times_np,
+            "waypoint_lat": ("waypoint", lats),
+            "waypoint_lon": ("waypoint", lons),
+        },
+        attrs={
+            "source": "windy.com node-API point-forecast",
+            "model": model_label,
+            "run": run.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "created": _datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    ds.to_netcdf(out_path)
+
+
+def fetch_route_forecast(
+    *,
+    session,  # WindySession (lazy reference to avoid circular import)
+    waypoints: list[tuple[float, float]],
+    run: _datetime,
+    model_segment: str = "ecmwf",
+    version: str = "v2.9",
+    sleep_ms: int = 250,
+    max_waypoints: int = 200,
+) -> list[tuple[float, float, PointForecast]]:
+    """Fetch one PointForecast per (lat, lon) using the live session.
+
+    Sleeps ``sleep_ms`` between calls.  Refuses to run if ``len(waypoints) >
+    max_waypoints``.  Single retry on transient errors.
+    """
+    if len(waypoints) > max_waypoints:
+        raise ValueError(
+            f"refusing to fetch {len(waypoints)} waypoints (cap is {max_waypoints})"
+        )
+    if session.token2 is None:
+        raise RuntimeError("session has no token2 — call session.ensure_logged_in() first")
+
+    out: list[tuple[float, float, PointForecast]] = []
+    for i, (lat, lon) in enumerate(waypoints):
+        url = build_point_forecast_url(
+            lat=lat, lon=lon, model_segment=model_segment, version=version,
+            run=run, token2=session.token2,
+        )
+        try:
+            raw = session.fetch_json(url)
+        except Exception:
+            _time.sleep(2.0)
+            raw = session.fetch_json(url)
+        out.append((lat, lon, parse_point_forecast(raw)))
+        if i + 1 < len(waypoints):
+            _time.sleep(sleep_ms / 1000.0)
+    return out
