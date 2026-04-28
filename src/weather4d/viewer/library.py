@@ -53,7 +53,9 @@ class Library:
             if kind == "grib":
                 self._gribs[path] = extract_grib_meta(path)
             else:
-                self._routes[path] = parse_route(path)
+                from .gpx_io import densify_route
+                raw = parse_route(path)
+                self._routes[path] = densify_route(raw, max_leg_nm=30.0)
         except (GribMetaError, GpxParseError):
             return None
         self._notify()

@@ -138,3 +138,26 @@ def test_real_predictwind_gpx_has_no_long_legs_after_densify():
     assert len(originals) == len(route.waypoints)
     for a, b in zip(originals, route.waypoints):
         assert a.lat == b.lat and a.lon == b.lon and a.time == b.time
+
+
+def test_library_densifies_on_add(tmp_path):
+    """Library.add_file must store a densified RouteFile, not the raw parse."""
+    from weather4d.viewer.library import Library
+    # The PredictWind GPX shipped at the project root (note "preditcWind" typo).
+    project_root = Path(__file__).resolve().parents[2]
+    gpx_candidates = list((project_root / "preditcWind").glob("*.gpx"))
+    if not gpx_candidates:
+        # Fall back to the canonical fixture path just in case it gets relocated.
+        gpx_candidates = list(
+            (Path(__file__).resolve().parents[1] / "fixtures" / "predictwind").glob("*.gpx")
+        )
+    if not gpx_candidates:
+        pytest.skip("No PredictWind GPX fixture available")
+    gpx = gpx_candidates[0]
+    lib = Library()
+    kind = lib.add_file(gpx)
+    assert kind == "route"
+    [stored] = lib.routes
+    # Densified routes always contain at least one synthetic waypoint on the
+    # 14-day Pacific passage sample (≥1000 nm has many >30 nm legs).
+    assert any(wp.synthetic for wp in stored.waypoints)
