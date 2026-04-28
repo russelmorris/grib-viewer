@@ -29,7 +29,11 @@ class GribFile:
 
 @dataclass(frozen=True)
 class Waypoint:
-    """A single GPX route point with PredictWind name-encoded metadata."""
+    """A single GPX route point with PredictWind name-encoded metadata.
+
+    Set ``synthetic=True`` for waypoints inserted by route densification
+    (bisected midpoints between original GPX waypoints).
+    """
 
     lat: float
     lon: float
