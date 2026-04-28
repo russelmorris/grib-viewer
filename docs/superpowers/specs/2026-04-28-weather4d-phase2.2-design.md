@@ -32,28 +32,45 @@ A new source-like provider that does **not** return a `.grib2`. Instead it retur
 
 **Auth model**
 
-- One-time interactive Camoufox login flow opens `https://www.windy.com/`, the user logs in, cookies persist to `~/.weather4d/windy_cookies.json`.
+- One-time interactive Camoufox login flow opens `https://www.windy.com/`, the user logs in, cookies persist to `<platformdirs.user_config_dir("weather4d")>/windy_cookies.json` (matches existing `config.py` convention).
 - Subsequent fetches reload cookies into a headless Camoufox context.
 - If cookies are >24h old or a fetch returns 401/403/Cloudflare-challenge, re-prompt for interactive login (modal dialog launches Camoufox visibly).
 - No detection-evasion beyond what a normal browser ships with — Camoufox's role is purely to keep Cloudflare's bot challenge from triggering when a clean Python `httpx` session would be flagged.
 
-**Fetch shape**
+**Fetch shape** — verified 2026-04-28 by sniffing live network traffic from a logged-in Camoufox session against `www.windy.com`.
 
-For a `RouteFile` with N densified waypoints, issue N HTTPS calls to Windy's point-forecast endpoint (`POST https://api.windy.com/api/point-forecast/v3`) with body:
+The www.windy.com app uses an internal Node service at `node.windy.com`. Backend
+calls are gated by a short-lived JWT (`token2`) whose payload is:
 
 ```json
-{
-  "lat": <waypoint.lat>,
-  "lon": <waypoint.lon>,
-  "model": "ecmwf",
-  "parameters": ["wind", "temp", "pressure", "rh", "ptype"],
-  "levels": ["surface"]
-}
+{"magic":430,"subscriptionTiers":["premium"],"userID":<id>,"iat":<unix>,"exp":<unix+48h>}
 ```
 
-For ECMWF ENS specifically (the +4-day extension) the model name is `ecmwfWaves` or `ecmwfEns` — confirmed at fetch time by inspecting the response's `model` field.
+The URL path is **base64-encoded segment-by-segment** as a light anti-scraping
+measure. Decoded, the point-forecast URL pattern is:
 
-Each call returns a JSON time-series at 3h cadence to ~day 14. Sleep 250 ms between calls (50-waypoint route → ~13 s). Single retry on 5xx with 2 s backoff.
+```
+GET https://node.windy.com/forecast/ecmwf/point/ecmwf/v2.9/<lat>/<lon>
+  ?extended=true&refTime=<run-iso>&source=detail&step=3&pr=0&sc=0&token2=<JWT>
+```
+
+For ECMWF ENS specifically the model path segment is `ecmwfEns` (still under
+discovery — confirmed at fetch time by checking the response's `model` field).
+
+`api.windy.com/api/point-forecast/v3` is the **paid commercial MapForecast API**
+(separate product, requires its own paid key). We do **not** use it.
+
+**Per-fetch flow:**
+
+1. `page.goto("https://www.windy.com/")` (loads cookies → triggers token issuance).
+2. Sniff the first outgoing request to extract the live `token2` JWT.
+3. For each densified waypoint, call `page.evaluate(fetch(...))` against the
+   constructed URL so the call originates from the windy.com origin and the
+   browser attaches cookies + Origin header automatically.
+4. JWT expires at 48h — re-extract once per fetch session, not per waypoint.
+
+Each call returns a JSON time-series at 3h cadence to ~day 14. Sleep 250 ms
+between calls (50-waypoint route → ~13 s). Single retry on 5xx with 2 s backoff.
 
 **Hard cap**
 
@@ -149,9 +166,27 @@ Replace the two separate `[Precip] [CAPE]` toggles in the keybar with one `[ ⛈
 
 No mocks for the Windy fetch — the offline test uses a real recorded response, the live-network test hits the actual API.
 
+## Feasibility validation (2026-04-28)
+
+Validated end-to-end ahead of implementation:
+
+- **Camoufox cleared Cloudflare** on `windy.com` and `account.windy.com` — no challenge interstitial.
+- **Login round-trip works** with the user's credentials (username `russ1111`
+  goes in the email field; the in-app dialog on `www.windy.com` is the cleaner
+  flow than the standalone `account.windy.com/login` page because it leaves the
+  session on the right origin for subsequent API calls).
+- **Subscription confirmed** — Windy Premium, prepaid until 2/27/2027. ECMWF ENS access greenlit.
+- **JWT mechanism captured** — `token2` JWT with `subscriptionTiers: ["premium"]` claim is required on every API call; lasts 48h.
+- **URL obfuscation captured** — base64-encoded path segments. Implementation
+  will reverse this once and provide a tiny helper that constructs the encoded URL.
+
+Smoke + probe scripts that produced these findings live at `tests/scratch/`
+(gitignored output dir; the scripts themselves are credential-free and read
+`WINDY_USER` / `WINDY_PASS` from env vars).
+
 ## Open questions
 
-None at design time. Camoufox login feasibility being validated alongside the spec; if the automated login proves fragile, fall back to a "user logs into Windy in the spawned Camoufox window once, we save cookies, headless from then on" flow which is essentially the same UX with a manual first-login step.
+None at design time.
 
 ## Files touched (summary)
 

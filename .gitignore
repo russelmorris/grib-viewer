@@ -22,3 +22,9 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Scratch test outputs (cookies, screenshots, captured API responses)
+tests/scratch/_out/
+
+# User screenshots dropped into project root
+screenshots/
