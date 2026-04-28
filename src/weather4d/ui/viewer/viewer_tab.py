@@ -9,7 +9,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QScrollArea,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...viewer.instruments import compute_instruments
 from ...viewer.interpolation import (
@@ -201,6 +207,7 @@ class ViewerTab(QWidget):
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
 
         self.chooser_row = ChooserRow()
         self.chooser_row.selection_changed.connect(self._refresh_from_selection)
@@ -209,12 +216,32 @@ class ViewerTab(QWidget):
         self.instrument_strip = InstrumentStrip()
         right_layout.addWidget(self.instrument_strip)
 
+        # Chart needs ~700 px to render the SVG + readout panel + arrow row
+        # + footer + keybar at their natural sizes (HTML viewBox is 1140×460
+        # ≈ 2.48:1 aspect; chrome adds ~260 px). Split the remaining vertical
+        # space between chart and map via a QSplitter so the user can drag
+        # the divider; fall back to a QScrollArea so a tall content region
+        # is still reachable when the window is short.
         self.wind_chart = WindChart()
         self.wind_chart.hover_changed.connect(self._on_chart_hover)
-        right_layout.addWidget(self.wind_chart, 2)
+        self.wind_chart.setMinimumHeight(660)
 
         self.viewer_map = ViewerMap()
-        right_layout.addWidget(self.viewer_map, 8)
+        self.viewer_map.setMinimumHeight(320)
+
+        chart_map_splitter = QSplitter(Qt.Orientation.Vertical)
+        chart_map_splitter.addWidget(self.wind_chart)
+        chart_map_splitter.addWidget(self.viewer_map)
+        chart_map_splitter.setStretchFactor(0, 0)
+        chart_map_splitter.setStretchFactor(1, 1)
+        chart_map_splitter.setSizes([700, 400])
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(chart_map_splitter)
+        right_layout.addWidget(scroll, 1)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.library_panel)
@@ -257,15 +284,21 @@ class ViewerTab(QWidget):
         # Hourglass cursor — refresh blocks for ~5s on a 14-day GRIB.
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            log.info("refresh: building chart payload")
             payload = _build_chart_payload(weather, route)
             if payload:
+                n = len(payload.get("points", []))
+                log.info("refresh: pushing payload to chart (%d points)", n)
                 self.wind_chart.set_data(payload)
-            overlays = _build_map_overlays(weather, self._tmpdir)
+            # Map raster overlays disabled while diagnosing the eccodes crash.
+            # Chart is the primary surface; route polyline + boat marker still
+            # render via Leaflet directly. Re-enable once the crash root cause
+            # is found.
+            log.info("refresh: skipping map overlays (debug)")
             self.viewer_map.clear_all_overlays()
-            for name, uri, s, w, n, e in overlays:
-                self.viewer_map.set_overlay(name, uri, s, w, n, e)
         finally:
             QApplication.restoreOverrideCursor()
+        log.info("refresh: done")
 
     def _refresh_instruments(self) -> None:
         sel = self._selection
