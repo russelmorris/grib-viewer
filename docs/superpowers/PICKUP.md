@@ -9,17 +9,26 @@ different user account). Read this first.
 
 - **Branch:** `main` (pushed to `origin/main`)
 - **Latest tag:** `v0.3.0` (Phase 2.2 release)
-- **Latest commit on main:** `421e41f` (wave-chart panel) plus an unpushed local
-  commit for instrument-strip cell-label cleanup that finalises P23.3 (will be
-  pushed before this doc is committed).
+- **Latest commit on main:** `339cc4c` (wave pre/post valid-water + dist row reorder)
+  plus the shortcut-installer script being committed alongside this update.
 
 ### Quick verification commands
 
 ```bash
 cd C:/code/grib
 git log --oneline -10
-.venv/Scripts/python.exe -m pytest -q -m "not network and not credentials"   # expect 186 pass, 1 skip
+.venv/Scripts/python.exe -m pytest -q -m "not network and not credentials"   # expect 189 pass, 1 skip
 .venv/Scripts/python.exe -m weather4d                                         # launches the Qt app
+```
+
+### Desktop / Start Menu shortcut
+
+A `GRIB-Viewer` shortcut is installed on Desktop and Start Menu pointing at
+`.venv\Scripts\pythonw.exe -m weather4d` with working dir `C:\code\grib`.
+Regenerate via:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\code\grib\scripts\install_shortcut.ps1
 ```
 
 The full plan + spec for the work just finished lives at
