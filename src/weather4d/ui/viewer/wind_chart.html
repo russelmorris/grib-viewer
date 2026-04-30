@@ -112,8 +112,9 @@
   .readout .cell.extras .extras-row.precip { color: var(--precip); }
   .readout .cell.extras .extras-row.cape   { color: var(--cape); }
   .readout .cell.extras .extras-row.dist   { color: var(--text); font-size: 12px; }
-  .readout .cell.extras .extras-row.dist .dist-label {
-    color: var(--muted); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase;
+  .readout .cell.extras .extras-row .row-tag {
+    color: var(--muted); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+    font-weight: 600;
   }
 
   .arrowbar {
@@ -226,16 +227,16 @@
         <div class="value"><span id="r-sog">--</span><span class="unit">kts</span></div>
       </div>
       <div class="cell extras" id="cell-extras">
-        <div class="label">Convective</div>
+        <div class="label">Distance</div>
         <div class="extras-stack">
           <div class="extras-row precip" id="row-precip" style="display:none">
-            <span id="r-precip">--</span><span class="unit">mm/h</span>
+            <span class="row-tag">rain</span>&nbsp;<span id="r-precip">--</span><span class="unit">mm/h</span>
           </div>
           <div class="extras-row cape" id="row-cape" style="display:none">
-            <span id="r-cape">--</span><span class="unit">J/kg</span>
+            <span class="row-tag">cape</span>&nbsp;<span id="r-cape">--</span><span class="unit">J/kg</span>
           </div>
           <div class="extras-row dist" id="row-dist">
-            <span class="dist-label">dist</span>&nbsp;<span id="r-dist">--</span><span class="unit">nm</span>
+            <span id="r-dist">--</span><span class="unit">nm</span>
           </div>
         </div>
       </div>
