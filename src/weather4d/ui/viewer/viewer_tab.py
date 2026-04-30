@@ -47,6 +47,9 @@ _MS_TO_KT = 1.943844
 _U_KEYS = ("10u", "u10", "UGRD")
 _V_KEYS = ("10v", "v10", "VGRD")
 _GUST_KEYS = ("10fg", "i10fg", "GUST")
+_SWH_KEYS = ("swh", "shww", "shts", "VHM0", "HTSGW")
+_MWD_KEYS = ("mwd", "mdww", "VMDR", "WVDIR")
+_MWP_KEYS = ("mwp", "mpww", "pp1d", "VTPK", "PERPW")
 
 
 def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
@@ -170,6 +173,73 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
         "model_label": weather.label,
         "passage_start_ms": passage_start_ms,
         "passage_end_ms": passage_end_ms,
+        "points": points,
+    }
+
+
+def _build_wave_payload(
+    waves: GribFile, route: RouteFile | None, times: list[datetime]
+) -> dict:
+    """Sample a waves GRIB at the same timesteps as the wind chart so the
+    x-axes line up exactly. ``times`` comes from list_grib_times(weather)
+    so both charts share the same axis. Skips silently when waves doesn't
+    cover all the wind times — the wave chart will just have None entries
+    where waves data is missing."""
+    if not times:
+        return {}
+
+    # Per-timestep position — same logic as _build_chart_payload but only
+    # the (lat, lon) we need for sampling.
+    grib_points: list[tuple[float, float, datetime]] = []
+    metas: list[dict] = []
+    for t in times:
+        in_passage = False
+        if route is not None:
+            if t < route.departure:
+                wp = route.waypoints[0]
+                lat, lon, cog = wp.lat, wp.lon, int(wp.cog_deg)
+            elif t > route.eta:
+                wp = route.waypoints[-1]
+                lat, lon, cog = wp.lat, wp.lon, int(wp.cog_deg)
+            else:
+                in_passage = True
+                wp_i = interpolate_route(route, t)
+                lat, lon, cog = wp_i.lat, wp_i.lon, int(wp_i.cog_deg)
+        else:
+            lat = (waves.bbox.north + waves.bbox.south) / 2
+            lon_raw = (waves.bbox.east + waves.bbox.west) / 2
+            if waves.bbox.crosses_antimeridian:
+                span = (waves.bbox.east - waves.bbox.west) % 360
+                lon_raw = (waves.bbox.west + span / 2) % 360
+                if lon_raw > 180:
+                    lon_raw -= 360
+            lon = lon_raw
+            cog = 0
+        grib_points.append((lat, lon, t))
+        metas.append({"lat": lat, "lon": lon, "cog": cog, "in_passage": in_passage})
+
+    try:
+        all_vals = batch_sample_grib(waves, grib_points)
+    except Exception as e:
+        log.warning("wave payload sample failed: %s", e)
+        return {}
+
+    points: list[dict] = []
+    for t, m, vals in zip(times, metas, all_vals, strict=True):
+        swh = next((vals[k] for k in _SWH_KEYS if k in vals), None)
+        mwd = next((vals[k] for k in _MWD_KEYS if k in vals), None)
+        mwp = next((vals[k] for k in _MWP_KEYS if k in vals), None)
+        points.append({
+            "ts_ms": int(t.timestamp() * 1000),
+            "swh": round(float(swh), 2) if swh is not None else None,
+            "mwd": int(round(float(mwd))) % 360 if mwd is not None else None,
+            "mwp": round(float(mwp), 1) if mwp is not None else None,
+            "cog": m["cog"],
+            "in_passage": m["in_passage"],
+        })
+
+    return {
+        "model_label": waves.label,
         "points": points,
     }
 
@@ -375,6 +445,14 @@ class ViewerTab(QWidget):
                     log.info("refresh: building Windy chart payload (%s)", windy_file.label)
                     windy_payload = _build_chart_payload(windy_file, route)
                     payload = _merge_chart_payloads(payload, windy_payload)
+                # Optional waves chart layer (P23.4).
+                if waves is not None:
+                    log.info("refresh: building wave chart payload (%s)", waves.label)
+                    times = list_grib_times(weather)
+                    wave_payload = _build_wave_payload(waves, route, times)
+                    if wave_payload:
+                        payload["wave_points"] = wave_payload["points"]
+                        payload["wave_label"] = wave_payload["model_label"]
                 n = len(payload.get("points", []))
                 log.info("refresh: pushing payload to chart (%d points)", n)
                 self.wind_chart.set_data(payload)

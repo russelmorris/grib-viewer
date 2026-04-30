@@ -19,7 +19,7 @@
     --sog: #ffd166;
     --pres: #ff7eb6;
     --precip: #4ec9ff;
-    --cape: #ff9f43;
+    --cape: #ef4444;
     --port: #ef4444;
     --stbd: #4ade80;
     --shadow: 0 8px 32px rgba(0,0,0,.5);
@@ -99,6 +99,22 @@
   .readout .cell.tack-stbd .value { color: var(--stbd); }
   .readout .timestamp .value { font-size: 17px; }
   .readout .timestamp .sub { font-size: 11px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+  .readout .cell.extras .extras-stack {
+    font-family: var(--mono); display: flex; flex-direction: column; gap: 2px;
+    line-height: 1.15;
+  }
+  .readout .cell.extras .extras-row {
+    font-size: 13px; font-weight: 500;
+  }
+  .readout .cell.extras .extras-row .unit {
+    font-size: 9.5px; color: var(--muted); margin-left: 3px; font-weight: 400;
+  }
+  .readout .cell.extras .extras-row.precip { color: var(--precip); }
+  .readout .cell.extras .extras-row.cape   { color: var(--cape); }
+  .readout .cell.extras .extras-row.dist   { color: var(--text); font-size: 12px; }
+  .readout .cell.extras .extras-row.dist .dist-label {
+    color: var(--muted); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase;
+  }
 
   .arrowbar {
     display: flex; align-items: center; justify-content: space-between;
@@ -111,6 +127,19 @@
 
   .chart-host { padding: 4px 4px 0 4px; }
   svg { display: block; width: 100%; height: auto; user-select: none; }
+  .wave-host {
+    border-top: 1px solid var(--grid);
+    background: rgba(0,0,0,0.18);
+  }
+  .wave-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 18px 0 18px;
+    font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .wave-bar .wave-title { color: var(--text); font-weight: 500; }
+  .wave-bar .wave-label { color: var(--tws); font-family: var(--mono); margin-left: 8px; text-transform: none; letter-spacing: 0; }
+  #waveChart { display: block; width: 100%; height: auto; user-select: none; padding: 4px 4px 0 4px; box-sizing: border-box; }
 
   .footer {
     display: flex; justify-content: space-between; align-items: center;
@@ -140,32 +169,6 @@
   .meta { font-family: var(--mono); display: flex; gap: 18px; }
   .meta span { color: var(--muted); }
   .meta strong { color: var(--text); font-weight: 500; }
-
-  .keybar {
-    padding: 12px 18px; border-top: 1px solid var(--grid);
-    display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap;
-  }
-  .keyitem {
-    display: flex; align-items: center; gap: 10px;
-    padding: 6px 12px; background: rgba(0,0,0,0.18);
-    border: 1px solid var(--grid); border-radius: 8px;
-  }
-  .keysvg { width: 56px; height: 56px; flex-shrink: 0; }
-  .keytext {
-    font-size: 11px; color: var(--muted); line-height: 1.45; max-width: 230px;
-  }
-  .keytext strong { color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
-  .keylive {
-    flex: 1; min-width: 240px; padding: 6px 0;
-    font-family: var(--mono); font-size: 12px; color: var(--text);
-  }
-  .keylive em {
-    color: var(--tws); font-style: normal; font-size: 11px;
-  }
-  .keynote-est {
-    margin-top: 6px; font-family: var(--display); font-size: 10.5px;
-    color: var(--muted); font-style: italic;
-  }
 
   .err {
     margin: 8px 0; padding: 8px 14px; border-radius: 8px;
@@ -222,9 +225,19 @@
         <div class="label">SOG</div>
         <div class="value"><span id="r-sog">--</span><span class="unit">kts</span></div>
       </div>
-      <div class="cell">
-        <div class="label">Distance</div>
-        <div class="value"><span id="r-dist">--</span><span class="unit">nm</span></div>
+      <div class="cell extras" id="cell-extras">
+        <div class="label">Convective</div>
+        <div class="extras-stack">
+          <div class="extras-row precip" id="row-precip" style="display:none">
+            <span id="r-precip">--</span><span class="unit">mm/h</span>
+          </div>
+          <div class="extras-row cape" id="row-cape" style="display:none">
+            <span id="r-cape">--</span><span class="unit">J/kg</span>
+          </div>
+          <div class="extras-row dist" id="row-dist">
+            <span class="dist-label">dist</span>&nbsp;<span id="r-dist">--</span><span class="unit">nm</span>
+          </div>
+        </div>
       </div>
       <div class="cell pres">
         <div class="label">Pressure</div>
@@ -246,6 +259,19 @@
     <div class="chart-host">
       <svg id="chart" viewBox="0 0 1140 552" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
+    <div class="wave-host" id="waveHost" style="display:none">
+      <div class="wave-bar">
+        <span class="wave-title">Waves <span id="waveLabel" class="wave-label"></span></span>
+        <div class="scale">
+          <span><span class="sw" style="background:#4ec9ff"></span>&lt;1m</span>
+          <span><span class="sw" style="background:#4ade80"></span>1–2m</span>
+          <span><span class="sw" style="background:#ffd166"></span>2–3m</span>
+          <span><span class="sw" style="background:#ff7eb6"></span>3–4m</span>
+          <span><span class="sw" style="background:#ff5252"></span>4m+</span>
+        </div>
+      </div>
+      <svg id="waveChart" viewBox="0 0 1140 200" preserveAspectRatio="xMidYMid meet"></svg>
+    </div>
 
     <div class="footer">
       <div class="legend" id="legend">
@@ -263,65 +289,6 @@
       </div>
     </div>
 
-    <div class="keybar">
-      <!-- TRUE example: compass-relative, north up, arrow blows downwind -->
-      <div class="keyitem">
-        <svg viewBox="-32 -32 64 64" class="keysvg">
-          <!-- Compass ring -->
-          <circle cx="0" cy="0" r="22" fill="rgba(0,0,0,0.25)" stroke="#2a4a78" stroke-width="0.5"/>
-          <text x="0" y="-25" text-anchor="middle" font-size="6" fill="#6f88b3"
-                font-family="ui-monospace, monospace" letter-spacing="0.1em">N</text>
-          <text x="25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
-                font-family="ui-monospace, monospace">E</text>
-          <text x="0" y="29" text-anchor="middle" font-size="6" fill="#6f88b3"
-                font-family="ui-monospace, monospace">S</text>
-          <text x="-25" y="2" text-anchor="middle" font-size="6" fill="#6f88b3"
-                font-family="ui-monospace, monospace">W</text>
-          <!-- Faded boat rotated to COG = 90° (heading East) -->
-          <g transform="rotate(90)">
-            <path d="M0,-12 C5,-8 6,5 4,12 L-4,12 C-6,5 -5,-8 0,-12 Z"
-                  fill="rgba(255, 209, 102, 0.28)" stroke="rgba(255, 209, 102, 0.55)"
-                  stroke-width="0.6"/>
-          </g>
-          <!-- Arrow (NW wind: comes from 315°, blows toward 135° SE) -->
-          <g transform="rotate(135)">
-            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
-                  stroke-linecap="round"/>
-            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-          </g>
-        </svg>
-        <div class="keytext">
-          <strong>TRUE</strong> &mdash; compass-aligned (N&nbsp;↑). Boat rotates to its COG; arrow blows downwind in compass terms (head where wind goes&nbsp;TO).
-        </div>
-      </div>
-      <!-- APPARENT example: boat-relative, bow up, faded boat + arrow -->
-      <div class="keyitem">
-        <svg viewBox="-32 -32 64 64" class="keysvg">
-          <!-- Faded boat outline (bow up) -->
-          <path d="M0,-16 C6.5,-11 8,7 5.5,16 L-5.5,16 C-8,7 -6.5,-11 0,-16 Z"
-                fill="rgba(255, 209, 102, 0.18)" stroke="rgba(255, 209, 102, 0.4)"
-                stroke-width="0.6"/>
-          <text x="0" y="-22" text-anchor="middle" font-size="6" fill="#6f88b3"
-                font-family="ui-monospace, monospace" letter-spacing="0.1em">BOW ↑</text>
-          <!-- Arrow showing AWA = 30° stbd: head points downwind (telltale direction) -->
-          <g transform="rotate(210)">
-            <line x1="0" y1="14" x2="0" y2="-14" stroke="#4ade80" stroke-width="3"
-                  stroke-linecap="round"/>
-            <path d="M-6,-6 L0,-13 L6,-6" stroke="#4ade80" stroke-width="3" fill="none"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-          </g>
-        </svg>
-        <div class="keytext">
-          <strong>APPARENT</strong> &mdash; boat-relative (bow&nbsp;↑). Faded boat backdrop, arrow head points where the wind <em>blows to</em> (telltale / wind-feel direction).
-        </div>
-      </div>
-      <div class="keylive">
-        At cursor: TWA <span id="live-twa">--</span> · AWA <span id="live-awa">--</span> &nbsp;
-        <em>Apparent shifts forward by Δ <span id="live-delta">--</span></em>
-        <div class="keynote-est">Gust = TWS&nbsp;×&nbsp;1.35 (est.). SOG from leg distance ÷ leg time. AWA &amp; AWS derived from TWS, TWA, SOG.</div>
-      </div>
-    </div>
 
     </div>
   </div>
@@ -329,6 +296,7 @@
 
 <script>
 let DATA = [];
+let WAVE_DATA = [];
 let PASSAGE_START_MS = null, PASSAGE_END_MS = null;
 
 // ---------- Math ----------
@@ -409,13 +377,15 @@ let arrowMode = 'true';
 let currentIdx = 1;
 
 // References to element groups, refreshed each render
-let xScale, yScale, tMin, tMax, speed_max;
+let xScale, xScaleW, yScale, tMin, tMax, speed_max;
 let twsLineEl, twsAreaEl, gustEl, sogEl;
 let precipEl, capeEl;
 let capeYScale, cape_max_val;
 let precipYScale;
 let arrowsGroup, indicatorPositions;
 let cursor, cDotTws, cDotGust, cDotSog, cDotPrecip, cDotCape;
+let waveLineEl, waveArrowsGroup, waveCursor, waveBoatEl, waveDot;
+let waveYScale;
 
 function render() {
   if (!DATA || DATA.length === 0) return;
@@ -568,7 +538,8 @@ function render() {
   if (capePoints.length > 1) {
     const capePathD = capePoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${capeYScale(p.cape)}`).join(' ');
     capeEl = el('path', { d: capePathD, fill: 'none', stroke: 'var(--cape)',
-      'stroke-width': 1.8, opacity: 0.85, 'stroke-linecap': 'round' });
+      'stroke-width': 1.8, opacity: 0.9, 'stroke-linecap': 'round',
+      'stroke-dasharray': '3 4' });
   } else {
     capeEl = el('path', { d: '', fill: 'none', stroke: 'var(--cape)', opacity: 0 });
   }
@@ -622,6 +593,8 @@ function render() {
     ? inPassage.reduce((s, p) => s + p.sog, 0) / inPassage.length
     : 0;
   document.getElementById('m-avg').textContent = avgSog > 0 ? avgSog.toFixed(1) + ' kts' : '--';
+
+  renderWaveChart();
 }
 
 function buildIndicators(mode) {
@@ -667,6 +640,104 @@ function buildIndicators(mode) {
       'stroke-linecap': 'round', 'stroke-linejoin': 'round'
     }, arrG);
   });
+}
+
+// ---------- Wave chart ----------
+function renderWaveChart() {
+  const svgW = document.getElementById('waveChart');
+  while (svgW.firstChild) svgW.removeChild(svgW.firstChild);
+  if (!WAVE_DATA || WAVE_DATA.length === 0) return;
+
+  const W = 1140, H = 200;
+  // Same x margins as the main chart so the time axes line up exactly.
+  const Mw = { left: 60, right: 100, top: 28, bottom: 22 };
+  const innerWw = W - Mw.left - Mw.right;
+  const innerHw = H - Mw.top - Mw.bottom;
+
+  // X scale: uses the same tMin/tMax as the main chart so both x-axes align.
+  xScaleW = t => Mw.left + (t - tMin) / (tMax - tMin) * innerWw;
+
+  // Y scale: wave height in meters, 0 to ceil(max+0.5)
+  const swhMax = Math.max(2, Math.ceil(Math.max(...WAVE_DATA.map(p => p.swh || 0)) + 0.5));
+  waveYScale = v => Mw.top + innerHw - (v / swhMax) * innerHw;
+
+  const NS2 = 'http://www.w3.org/2000/svg';
+  const elw = (n, a, parent) => {
+    const e = document.createElementNS(NS2, n);
+    for (const k in a) if (a[k] !== null && a[k] !== undefined) e.setAttribute(k, a[k]);
+    (parent || svgW).appendChild(e);
+    return e;
+  };
+
+  elw('rect', { x: Mw.left, y: Mw.top, width: innerWw, height: innerHw, fill: 'rgba(0,0,0,0.12)' });
+
+  // Y axis ticks
+  for (let i = 0; i <= 4; i++) {
+    const v = swhMax * i / 4;
+    const y = waveYScale(v);
+    elw('line', { x1: Mw.left, x2: Mw.left + innerWw, y1: y, y2: y,
+      stroke: '#1f3658', 'stroke-width': i === 0 ? 1.2 : 0.5,
+      'stroke-dasharray': i === 0 ? '' : '2 4' });
+    elw('text', { x: Mw.left - 6, y: y + 3, 'text-anchor': 'end',
+      fill: '#6f88b3', 'font-size': 9, 'font-family': 'var(--mono)' }).textContent = v.toFixed(1);
+  }
+  elw('text', { x: Mw.left - 6, y: Mw.top - 6, 'text-anchor': 'end',
+    fill: '#d6e4ff', 'font-size': 9, 'font-family': 'var(--mono)',
+    'letter-spacing': '0.1em' }).textContent = 'm';
+
+  // Day grid aligned with main chart
+  const dayMs = 24 * 3600 * 1000;
+  const startDay = new Date(tMin); startDay.setUTCHours(0,0,0,0);
+  for (let d = startDay.getTime(); d <= tMax + dayMs; d += dayMs) {
+    if (d >= tMin && d <= tMax) {
+      const x = xScaleW(d);
+      elw('line', { x1: x, x2: x, y1: Mw.top, y2: Mw.top + innerHw,
+        stroke: '#1f3658', 'stroke-width': 0.6, 'stroke-dasharray': '1 5' });
+    }
+  }
+
+  // SWH line
+  const swhPts = WAVE_DATA.filter(p => p.swh != null);
+  if (swhPts.length > 1) {
+    const d = swhPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScaleW(p.ts_ms)},${waveYScale(p.swh)}`).join(' ');
+    waveLineEl = elw('path', { d, fill: 'none', stroke: '#4ec9ff',
+      'stroke-width': 1.8, opacity: 0.9, 'stroke-linecap': 'round' });
+  }
+
+  // Wave-direction arrows in the upper margin (above the line plot).
+  // Uses the same indicatorPositions stride as the wind arrow row.
+  waveArrowsGroup = elw('g', { id: 'waveArrows' });
+  const arrowY = Mw.top - 14;
+  (indicatorPositions || []).forEach(idx => {
+    const wp = WAVE_DATA[idx];
+    if (!wp || wp.mwd == null) return;
+    const x = xScaleW(WAVE_DATA[idx].ts_ms);
+    const mwd = wp.mwd;
+    const cog = wp.cog || 0;
+    const g = elw('g', { transform: `translate(${x},${arrowY}) scale(0.45)` }, waveArrowsGroup);
+    // Faded boat rotated to COG
+    const bg = elw('g', { transform: `rotate(${cog})` }, g);
+    elw('path', {
+      d: 'M0,-12 C5,-8 6,5 4,12 L-4,12 C-6,5 -5,-8 0,-12 Z',
+      fill: 'rgba(255, 209, 102, 0.3)', stroke: 'rgba(255, 209, 102, 0.55)',
+      'stroke-width': 0.6
+    }, bg);
+    // Arrow head points where waves go TO (downwind convention)
+    const ag = elw('g', { transform: `rotate(${(mwd + 180) % 360})` }, g);
+    elw('line', { x1: 0, y1: 14, x2: 0, y2: -14,
+      stroke: '#4ec9ff', 'stroke-width': 3, 'stroke-linecap': 'round' }, ag);
+    elw('path', { d: 'M-6,-6 L0,-13 L6,-6',
+      stroke: '#4ec9ff', 'stroke-width': 3, fill: 'none',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, ag);
+  });
+
+  // Hover crosshair (driven by setReadout via xScaleW + waveYScale)
+  waveCursor = elw('line', {
+    x1: 0, x2: 0, y1: Mw.top, y2: Mw.top + innerHw,
+    stroke: '#a3e635', 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: 0
+  });
+  waveDot = elw('circle', { cx: 0, cy: 0, r: 4, fill: '#4ec9ff',
+    stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
 }
 
 // ---------- Hover handling ----------
@@ -740,13 +811,13 @@ function setReadout(idx) {
   document.getElementById('r-sog').textContent = p.sog ? p.sog.toFixed(1) : '—';
   document.getElementById('r-dist').textContent = p.cum_nm.toFixed(0);
   document.getElementById('r-pres').textContent = p.pres;
+  document.getElementById('r-precip').textContent =
+    (p.precip != null) ? p.precip.toFixed(1) : '—';
+  document.getElementById('r-cape').textContent =
+    (p.cape != null) ? Math.round(p.cape) : '—';
 
-  // Live key area: TWA, AWA, and the forward-shift delta
-  document.getElementById('live-twa').textContent = `${p.twa_abs}°${p.twa_side}`;
-  document.getElementById('live-awa').textContent = `${awaAbs}°${awaSide}`;
-  const delta = Math.abs(p.twa) - Math.abs(p.awa);
-  const sign = delta > 0 ? '+' : (delta < 0 ? '−' : '');
-  document.getElementById('live-delta').textContent = `${sign}${Math.abs(Math.round(delta))}°`;
+  // Live key area was removed in P23.2; the readout panel above carries
+  // TWA + AWA + tack now.
 
   const x = xScale(p.ts_ms);
   cursor.setAttribute('x1', x); cursor.setAttribute('x2', x);
@@ -774,6 +845,26 @@ function setReadout(idx) {
   // Notify Qt-side listeners (e.g. InstrumentStrip) of the hover ts_ms.
   if (bridgeRef && DATA[idx]) {
     bridgeRef.notifyHover(DATA[idx].ts_ms);
+  }
+
+  // Sync wave-chart cursor at the same timestamp.
+  if (WAVE_DATA && WAVE_DATA.length > 0 && xScaleW) {
+    const wp = WAVE_DATA[Math.min(idx, WAVE_DATA.length - 1)];
+    if (wp) {
+      const xw = xScaleW(wp.ts_ms);
+      if (waveCursor) {
+        waveCursor.setAttribute('x1', xw);
+        waveCursor.setAttribute('x2', xw);
+        waveCursor.setAttribute('opacity', 1);
+      }
+      if (waveDot && wp.swh != null && waveYScale) {
+        waveDot.setAttribute('cx', xw);
+        waveDot.setAttribute('cy', waveYScale(wp.swh));
+        waveDot.setAttribute('opacity', 1);
+      } else if (waveDot) {
+        waveDot.setAttribute('opacity', 0);
+      }
+    }
   }
 }
 
@@ -813,6 +904,14 @@ function applyLegend() {
     const isActive = btn.classList.contains('active');
     map[key].forEach(node => { if (node) node.style.display = isActive ? '' : 'none'; });
   });
+
+  // Sync the instrument-strip "extras" cell: distance always visible; precip
+  // and CAPE rows stack ABOVE distance when their chart layers are toggled on.
+  const precipOn = document.querySelector('#legend button[data-series="precip"]').classList.contains('active');
+  const capeOn   = document.querySelector('#legend button[data-series="cape"]').classList.contains('active');
+  document.getElementById('row-precip').style.display = precipOn ? '' : 'none';
+  document.getElementById('row-cape').style.display   = capeOn   ? '' : 'none';
+  document.getElementById('row-dist').style.display   = '';
 }
 document.querySelectorAll('#legend button').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -845,6 +944,9 @@ if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined') {
     bridgeRef.dataReady.connect((jsonPayload) => {
       const payload = JSON.parse(jsonPayload);
       DATA = payload.points;
+      WAVE_DATA = payload.wave_points || [];
+      document.getElementById('waveLabel').textContent = payload.wave_label || '';
+      document.getElementById('waveHost').style.display = WAVE_DATA.length ? '' : 'none';
       PASSAGE_START_MS = payload.passage_start_ms !== undefined ? payload.passage_start_ms : null;
       PASSAGE_END_MS = payload.passage_end_ms !== undefined ? payload.passage_end_ms : null;
       document.getElementById('modelLabel').textContent = payload.model_label || '';
