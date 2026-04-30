@@ -224,16 +224,29 @@ def _build_wave_payload(
         log.warning("wave payload sample failed: %s", e)
         return {}
 
+    def _f(v):
+        """Coerce to float-or-None, treating NaN as None.  Wave GRIBs
+        return NaN at land mask points and outside the wave-grid bbox."""
+        if v is None:
+            return None
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        if math.isnan(f):
+            return None
+        return f
+
     points: list[dict] = []
     for t, m, vals in zip(times, metas, all_vals, strict=True):
-        swh = next((vals[k] for k in _SWH_KEYS if k in vals), None)
-        mwd = next((vals[k] for k in _MWD_KEYS if k in vals), None)
-        mwp = next((vals[k] for k in _MWP_KEYS if k in vals), None)
+        swh = _f(next((vals[k] for k in _SWH_KEYS if k in vals), None))
+        mwd = _f(next((vals[k] for k in _MWD_KEYS if k in vals), None))
+        mwp = _f(next((vals[k] for k in _MWP_KEYS if k in vals), None))
         points.append({
             "ts_ms": int(t.timestamp() * 1000),
-            "swh": round(float(swh), 2) if swh is not None else None,
-            "mwd": int(round(float(mwd))) % 360 if mwd is not None else None,
-            "mwp": round(float(mwp), 1) if mwp is not None else None,
+            "swh": round(swh, 2) if swh is not None else None,
+            "mwd": int(round(mwd)) % 360 if mwd is not None else None,
+            "mwp": round(mwp, 1) if mwp is not None else None,
             "cog": m["cog"],
             "in_passage": m["in_passage"],
         })
@@ -484,11 +497,16 @@ class ViewerTab(QWidget):
                     log.info("refresh: building Windy chart payload (%s)", windy_file.label)
                     windy_payload = _build_chart_payload(windy_file, route)
                     payload = _merge_chart_payloads(payload, windy_payload)
-                # Optional waves chart layer (P23.4).
+                # Optional waves chart layer (P23.4) — wrapped in try/except
+                # so a wave-side bug never kills the wind chart refresh.
                 if waves is not None:
                     log.info("refresh: building wave chart payload (%s)", waves.label)
-                    times = list_grib_times(weather)
-                    wave_payload = _build_wave_payload(waves, route, times)
+                    try:
+                        times = list_grib_times(weather)
+                        wave_payload = _build_wave_payload(waves, route, times)
+                    except Exception as e:
+                        log.warning("wave chart payload failed: %s", e)
+                        wave_payload = {}
                     if wave_payload:
                         payload["wave_points"] = wave_payload["points"]
                         payload["wave_label"] = wave_payload["model_label"]
