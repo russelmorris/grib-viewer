@@ -1,5 +1,11 @@
+"""Tests for Library + Library.remove_folder + _is_within."""
+
+from __future__ import annotations
+
 import shutil
 from pathlib import Path
+
+import pytest
 
 from weather4d.viewer.library import Library
 
@@ -63,3 +69,49 @@ def test_signal_emitted_on_add(tmp_path: Path, sample_gpx: Path) -> None:
     lib.on_change(lambda: fired.append("changed"))
     lib.add_file(target)
     assert fired == ["changed"]
+
+
+# ---------------------------------------------------------------------------
+# Tests for _is_within and remove_folder
+# ---------------------------------------------------------------------------
+
+
+def test_is_within_basic(tmp_path):
+    from weather4d.viewer.library import _is_within
+    assert _is_within(tmp_path / "a" / "b.grb", tmp_path / "a")
+    assert _is_within(tmp_path / "a" / "deep" / "x.grb", tmp_path / "a")
+    assert not _is_within(tmp_path / "b" / "x.grb", tmp_path / "a")
+
+
+def test_remove_folder_drops_files(tmp_path):
+    """Adding a folder of routes then removing it leaves an empty library."""
+    project_root = Path(__file__).resolve().parents[2]
+    gpx_candidates = list((project_root / "preditcWind").glob("*.gpx"))
+    if not gpx_candidates:
+        gpx_candidates = list(
+            (Path(__file__).resolve().parents[1] / "fixtures" / "predictwind").glob("*.gpx")
+        )
+    if not gpx_candidates:
+        pytest.skip("No PredictWind GPX fixture available")
+
+    src = gpx_candidates[0]
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    target = sub / src.name
+    target.write_bytes(src.read_bytes())
+
+    lib = Library()
+    lib.add_file(target)
+    assert len(lib.routes) == 1
+    n = lib.remove_folder(sub)
+    assert n == 1
+    assert len(lib.routes) == 0
+
+
+def test_remove_folder_no_match(tmp_path):
+    """Calling remove_folder on a folder no file matches returns 0 and is a no-op."""
+    lib = Library()
+    n = lib.remove_folder(tmp_path / "does-not-exist")
+    assert n == 0
+    assert len(lib.gribs) == 0
+    assert len(lib.routes) == 0

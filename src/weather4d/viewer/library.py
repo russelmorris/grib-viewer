@@ -16,6 +16,21 @@ _GPX_EXTS = {".gpx"}
 _OnChange = Callable[[], None]
 
 
+def _is_within(child: Path, parent: Path) -> bool:
+    """True if ``child`` is at or below ``parent`` after resolving symlinks
+    where possible.  Returns False on permission/IO errors."""
+    try:
+        c = child.resolve()
+        p = parent.resolve()
+    except OSError:
+        c, p = child, parent
+    try:
+        c.relative_to(p)
+        return True
+    except ValueError:
+        return False
+
+
 class Library:
     """In-memory registry of loaded GRIBs and routes.
 
@@ -73,6 +88,31 @@ class Library:
         if removed:
             self._notify()
         return removed
+
+    def remove_folder(self, folder: Path) -> int:
+        """Remove every registered file whose path is inside ``folder``.
+        Returns the number of files removed.  Triggers ONE on_change
+        notification at the end."""
+        try:
+            folder = folder.resolve()
+        except OSError:
+            pass
+        to_drop_g = [
+            p for p in self._gribs
+            if _is_within(p, folder)
+        ]
+        to_drop_r = [
+            p for p in self._routes
+            if _is_within(p, folder)
+        ]
+        for p in to_drop_g:
+            del self._gribs[p]
+        for p in to_drop_r:
+            del self._routes[p]
+        n = len(to_drop_g) + len(to_drop_r)
+        if n > 0:
+            self._notify()
+        return n
 
     def scan_folder(self, folder: Path) -> None:
         """Recursively add every file under `folder` that has a recognised
