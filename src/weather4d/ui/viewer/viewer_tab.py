@@ -157,7 +157,18 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
         prate = _finite(next((vals[k] for k in ("prate", "tp", "APCP") if k in vals), None))
         precip = round(prate * 3600, 2) if prate is not None else None
 
+        # CAPE: cfgrib sometimes can't resolve GFS surface CAPE (paramId 59,
+        # discipline 0 / param category 7) against its eccodes def DB and
+        # exposes it as "unknown".  Try the canonical short-names first;
+        # fall back to "unknown" guarded by a plausibility range check
+        # (CAPE is 0–10000 J/kg in reality; rules out e.g. an unknown
+        # pressure or radiation field that may also slip through with the
+        # generic name).
         cape_raw = _finite(next((vals[k] for k in ("cape", "CAPE") if k in vals), None))
+        if cape_raw is None:
+            unk = _finite(vals.get("unknown"))
+            if unk is not None and 0.0 <= unk <= 10000.0:
+                cape_raw = unk
         cape = round(cape_raw, 0) if cape_raw is not None else None
 
         points.append({
