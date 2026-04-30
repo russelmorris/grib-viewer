@@ -210,6 +210,40 @@ def _build_wave_payload(
     if not times:
         return {}
 
+    # Find the first / last route waypoints whose lat,lon return non-NaN
+    # wave data, so we can use them for pre/post-passage timesteps.  The
+    # route's first/last waypoints are often on land (e.g. Sunshine Coast,
+    # New Zealand North Cape) and the wave model masks them out.
+    pre_lat: float | None = None
+    pre_lon: float | None = None
+    pre_cog: int = 0
+    post_lat: float | None = None
+    post_lon: float | None = None
+    post_cog: int = 0
+    if route is not None:
+        # Sample one mid-passage time at every waypoint and pick the first
+        # / last that returns valid swh.  ONE batch sample for the whole
+        # scan so the GRIB is opened once.
+        t_probe = times[len(times) // 2]
+        probe_pts = [(wp.lat, wp.lon, t_probe) for wp in route.waypoints]
+        try:
+            probe_vals = batch_sample_grib(waves, probe_pts)
+        except Exception as e:
+            log.warning("wave probe sample failed: %s", e)
+            probe_vals = []
+        for wp, vals in zip(route.waypoints, probe_vals, strict=False):
+            swh = next((vals.get(k) for k in _SWH_KEYS if k in vals), None)
+            if swh is None:
+                continue
+            try:
+                if math.isnan(float(swh)):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if pre_lat is None:
+                pre_lat, pre_lon, pre_cog = wp.lat, wp.lon, int(wp.cog_deg)
+            post_lat, post_lon, post_cog = wp.lat, wp.lon, int(wp.cog_deg)
+
     # Per-timestep position — same logic as _build_chart_payload but only
     # the (lat, lon) we need for sampling.
     grib_points: list[tuple[float, float, datetime]] = []
@@ -218,11 +252,17 @@ def _build_wave_payload(
         in_passage = False
         if route is not None:
             if t < route.departure:
-                wp = route.waypoints[0]
-                lat, lon, cog = wp.lat, wp.lon, int(wp.cog_deg)
+                # Pre-passage: prefer first valid-water waypoint, fall back
+                # to the route's actual first waypoint if no scan hit.
+                wp0 = route.waypoints[0]
+                lat = pre_lat if pre_lat is not None else wp0.lat
+                lon = pre_lon if pre_lon is not None else wp0.lon
+                cog = pre_cog if pre_lat is not None else int(wp0.cog_deg)
             elif t > route.eta:
-                wp = route.waypoints[-1]
-                lat, lon, cog = wp.lat, wp.lon, int(wp.cog_deg)
+                wpN = route.waypoints[-1]
+                lat = post_lat if post_lat is not None else wpN.lat
+                lon = post_lon if post_lon is not None else wpN.lon
+                cog = post_cog if post_lat is not None else int(wpN.cog_deg)
             else:
                 in_passage = True
                 wp_i = interpolate_route(route, t)
