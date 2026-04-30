@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import numpy as np
@@ -9,6 +10,60 @@ import xarray as xr
 
 from .types import GribFile, InterpolatedWaypoint, RouteFile, Waypoint
 from .wind_math import bsp_from_leg
+
+log = logging.getLogger(__name__)
+
+
+def _open_grib_dataset(path) -> xr.Dataset:
+    """Open a GRIB/NetCDF as a single merged Dataset.
+
+    GRIB files often pack variables at multiple ``typeOfLevel`` values
+    (10m wind at heightAboveGround, MSLP at surface, CAPE at unknown),
+    which makes a naive ``xr.open_dataset(..., engine='cfgrib')`` raise
+    ``DatasetBuildError: multiple values for unique key 'typeOfLevel'``.
+    Open per ``typeOfLevel`` and merge the resulting datasets into one.
+
+    For NetCDF files (``.nc``), cfgrib still drives via xarray's plugin
+    machinery; the level-type fallback is only relevant when the file
+    is GRIB.  We try a single open first (cheap path for clean files),
+    and only fall back to per-level merging if cfgrib raises.
+    """
+    backend_kwargs = {"indexpath": ""}
+    try:
+        return xr.open_dataset(path, engine="cfgrib", backend_kwargs=backend_kwargs)
+    except Exception as e:
+        if "typeOfLevel" not in str(e):
+            raise
+        # Fall back to per-typeOfLevel open + merge.
+        # Common typeOfLevel buckets in surface forecasts:
+        # heightAboveGround (10m wind, 2m temp), surface (MSLP, prate),
+        # unknown (CAPE), meanSea (msl alt), depthBelowLandLayer (soil).
+        candidates = ["heightAboveGround", "surface", "unknown", "meanSea"]
+        datasets = []
+        for tol in candidates:
+            kwargs = {**backend_kwargs, "filter_by_keys": {"typeOfLevel": tol}}
+            try:
+                ds_part = xr.open_dataset(path, engine="cfgrib", backend_kwargs=kwargs)
+                datasets.append(ds_part)
+            except Exception:
+                # No data at this level type; skip silently.
+                continue
+        if not datasets:
+            raise  # nothing opened — re-raise the original error
+        try:
+            return xr.merge(datasets, compat="override", join="outer")
+        except Exception:
+            # Merge can fail if dims (step vs time) collide; fall back to
+            # the first dataset that has any wind components since the
+            # chart prioritises u10/v10.
+            for ds_part in datasets:
+                if any(k in ds_part.data_vars for k in ("10u", "u10", "UGRD")):
+                    log.warning("merge failed; returning wind-only dataset")
+                    for other in datasets:
+                        if other is not ds_part:
+                            other.close()
+                    return ds_part
+            return datasets[0]
 
 
 def batch_sample_grib(
@@ -26,7 +81,7 @@ def batch_sample_grib(
     - For each (lat, lon, t): brackets + interpolates into the cached arrays
     - Returns list of dicts aligned with ``points``
     """
-    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ds = _open_grib_dataset(grib.path)
     try:
         lon_arr = ds["longitude"].values.astype("float64")
         lat_arr = ds["latitude"].values.astype("float64")
@@ -93,7 +148,7 @@ def sample_grib(
     model-run base (``ds['time']``) is used as the time-axis origin; this
     may differ from ``GribFile.run`` which is parsed from the filename.
     """
-    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ds = _open_grib_dataset(grib.path)
     try:
         # Normalise longitude to match the file's encoding.
         lon_arr = ds["longitude"].values.astype("float64")
@@ -245,9 +300,7 @@ def list_grib_times(grib: GribFile) -> list[datetime]:
     differ by hours when `GribFile.run` is parsed from the PredictWind
     filename — see T6 review).
     """
-    ds = xr.open_dataset(
-        grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""}
-    )
+    ds = _open_grib_dataset(grib.path)
     try:
         if "valid_time" in ds.coords:
             raw = ds["valid_time"].values
