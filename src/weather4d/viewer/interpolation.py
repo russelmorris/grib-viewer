@@ -86,18 +86,31 @@ def batch_sample_grib(
         lon_arr = ds["longitude"].values.astype("float64")
         lat_arr = ds["latitude"].values.astype("float64")
 
-        base_np = ds["time"].values
-        base_s = int(np.datetime64(base_np, "s").astype("int64"))
+        # Time-axis layout varies by GRIB:
+        # - Weather GRIBs: ``time`` is a scalar model-run anchor; ``step``
+        #   is the timesteps dimension.  Variable dims = (step, lat, lon).
+        # - Wave GRIBs from ECMWF: ``time`` IS the timesteps dimension
+        #   (one entry per forecast step).  Variable dims = (time, lat, lon).
+        # Detect which by checking whether ds["time"] is 0-d or 1-d.
+        time_vals = ds["time"].values
+        time_arr_ns: np.ndarray  # absolute time-axis in nanoseconds since epoch
+        if np.ndim(time_vals) == 0:
+            # Scalar run + step axis layout.
+            base_s = int(np.datetime64(time_vals, "s").astype("int64"))
+            if "step" in ds.coords:
+                step_arr = ds["step"].values.astype("int64")
+                time_arr_ns = base_s * 10**9 + step_arr
+            else:
+                time_arr_ns = np.array([base_s * 10**9], dtype="int64")
+        else:
+            # Multi-time layout (wave GRIBs).  Convert each datetime64 to ns.
+            time_arr_ns = time_vals.astype("datetime64[ns]").astype("int64")
 
-        # Pre-compute step axis (int64 nanoseconds) once.
-        has_step = "step" in ds.coords
-        step_arr: np.ndarray | None = None
-        if has_step:
-            step_arr = ds["step"].values.astype("int64")
-
-        # Cache raw numpy arrays for each data variable once.
-        cached: dict[str, np.ndarray] = {
-            name: ds[name].values for name in ds.data_vars
+        # Cache raw numpy arrays for each data variable once + remember the
+        # leading-axis label so we know whether arr.shape[0] is along the
+        # time axis we just built or some other dim (e.g. meanSea level).
+        cached: dict[str, tuple[np.ndarray, tuple[str, ...]]] = {
+            name: (ds[name].values, ds[name].dims) for name in ds.data_vars
         }
 
         results: list[dict[str, float]] = []
@@ -106,16 +119,19 @@ def batch_sample_grib(
             if lon_arr.min() >= 0 and lon_in < 0:
                 lon_use = lon_in + 360.0
 
-            t_s = int(t.timestamp())
-            step_target_ns = (t_s - base_s) * 10**9
+            t_ns = int(t.timestamp() * 10**9)
 
             lai0, lai1, laf = _bracket(lat_arr, lat)
             loi0, loi1, lof = _bracket(lon_arr, lon_use)
 
             out: dict[str, float] = {}
-            for name, arr in cached.items():
-                if arr.ndim == 3 and step_arr is not None:
-                    si0, si1, sf = _bracket(step_arr, step_target_ns)
+            for name, (arr, dims) in cached.items():
+                # 3-D variable along the time/step axis.
+                if arr.ndim == 3 and dims[0] in ("step", "time"):
+                    if len(time_arr_ns) < 2:
+                        # Single timestep — skip; nothing to interpolate.
+                        continue
+                    si0, si1, sf = _bracket(time_arr_ns, t_ns)
                     out[name] = _trilinear(
                         arr, si0, si1, sf, lai0, lai1, laf, loi0, loi1, lof
                     )
@@ -156,22 +172,31 @@ def sample_grib(
         if lon_arr.min() >= 0 and lon < 0:
             lon_use = lon + 360.0
 
-        # Build the time axis: cfgrib stores dims as (step, lat, lon).
-        # `time` is the model-run scalar; `step` is the forecast offset.
-        base_np = ds["time"].values  # numpy datetime64
-        base_s = int(np.datetime64(base_np, "s").astype("int64"))
-        t_s = int(t.timestamp())
-        step_target_ns = (t_s - base_s) * 10**9
+        # Build a single absolute time axis in ns regardless of layout:
+        # weather GRIBs use scalar `time` + `step` array; wave GRIBs may
+        # use `time` directly as the timestep dimension.
+        time_vals = ds["time"].values
+        if np.ndim(time_vals) == 0:
+            base_s = int(np.datetime64(time_vals, "s").astype("int64"))
+            if "step" in ds.coords:
+                step_arr = ds["step"].values.astype("int64")
+                time_arr_ns = base_s * 10**9 + step_arr
+            else:
+                time_arr_ns = np.array([base_s * 10**9], dtype="int64")
+        else:
+            time_arr_ns = time_vals.astype("datetime64[ns]").astype("int64")
+        t_ns = int(t.timestamp() * 10**9)
 
-        step_arr = ds["step"].values.astype("int64")  # ns timedeltas
         lat_arr = ds["latitude"].values.astype("float64")
 
         out: dict[str, float] = {}
         for name in ds.data_vars:
-            arr = ds[name].values  # shape: (step, lat, lon) typically
-            if arr.ndim == 3:
-                # (step, lat, lon) — trilinear interp
-                si0, si1, sf = _bracket(step_arr, step_target_ns)
+            arr = ds[name].values
+            dims = ds[name].dims
+            if arr.ndim == 3 and dims[0] in ("step", "time"):
+                if len(time_arr_ns) < 2:
+                    continue
+                si0, si1, sf = _bracket(time_arr_ns, t_ns)
                 lai0, lai1, laf = _bracket(lat_arr, lat)
                 loi0, loi1, lof = _bracket(lon_arr, lon_use)
                 out[name] = _trilinear(arr, si0, si1, sf, lai0, lai1, laf, loi0, loi1, lof)
