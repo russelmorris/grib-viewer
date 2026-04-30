@@ -143,10 +143,21 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
         if msl is not None:
             pres = int(round(msl / 100))
 
-        prate = next((vals[k] for k in ("prate",) if k in vals), None)
+        def _finite(v):
+            """Coerce to float-or-None.  NaN (from GRIB land/missing-data
+            masks) becomes None so the chart's filters skip it cleanly."""
+            if v is None:
+                return None
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return None
+            return None if math.isnan(f) else f
+
+        prate = _finite(next((vals[k] for k in ("prate", "tp", "APCP") if k in vals), None))
         precip = round(prate * 3600, 2) if prate is not None else None
 
-        cape_raw = next((vals[k] for k in ("cape", "CAPE") if k in vals), None)
+        cape_raw = _finite(next((vals[k] for k in ("cape", "CAPE") if k in vals), None))
         cape = round(cape_raw, 0) if cape_raw is not None else None
 
         points.append({

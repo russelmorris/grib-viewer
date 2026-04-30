@@ -542,14 +542,18 @@ function render() {
     sogEl = el('path', { d: '', fill: 'none', stroke: '#ffd166', opacity: 0 });
   }
 
-  // Precip right y-axis 1 — mm/h, scale auto-extends.
-  const precipMaxRaw = Math.max(...DATA.map(d => d.precip || 0));
-  const precip_max = Math.max(20, Math.ceil(precipMaxRaw / 5) * 5);
+  // Precip right y-axis 1 — mm/h.  Auto-fit so typical 1-3 mm/h showers
+  // fill a useful portion of the plot height instead of a tiny sliver.
+  // Floor at 5 mm/h so the axis never collapses to 0.
+  const precipMaxRaw = Math.max(...DATA.map(d => Number.isFinite(d.precip) ? d.precip : 0));
+  const precip_max = Math.max(5, Math.ceil(precipMaxRaw + 0.5));
   precipYScale = v => M.top + innerH - (v / precip_max) * innerH;
 
   // Right-axis-1 ticks (precip).  Use a small offset away from the CAPE axis.
   precipAxisGroup = el('g', { id: 'precipAxis' });
-  const precipTicks = [0, 5, 10, 15, 20, 30, 40].filter(v => v <= precip_max + 0.001);
+  const _precipStep = precip_max <= 6 ? 1 : (precip_max <= 12 ? 2 : 5);
+  const precipTicks = [];
+  for (let v = 0; v <= precip_max + 0.001; v += _precipStep) precipTicks.push(v);
   precipTicks.forEach(v => {
     const y = precipYScale(v);
     if (y < M.top - 2 || y > M.top + innerH + 2) return;
@@ -575,8 +579,9 @@ function render() {
     }, precipEl);
   });
 
-  // CAPE line on secondary right Y-axis
-  const capePoints = DATA.filter(p => p.cape != null);
+  // CAPE line on secondary right Y-axis.  Filter to FINITE values only so
+  // a stray NaN (from GRIB land masks etc) doesn't break the SVG path.
+  const capePoints = DATA.filter(p => Number.isFinite(p.cape));
   if (capePoints.length > 1) {
     const capePathD = capePoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${xScale(p.ts_ms)},${capeYScale(p.cape)}`).join(' ');
     capeEl = el('path', { d: capePathD, fill: 'none', stroke: 'var(--cape)',
