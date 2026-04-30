@@ -73,7 +73,7 @@
   }
   .readout {
     display: grid;
-    grid-template-columns: 1.3fr 1.2fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr;
+    grid-template-columns: 1.3fr 1.2fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr;
     padding: 14px 18px;
     border-bottom: 1px solid var(--grid);
     background: rgba(0,0,0,0.2);
@@ -117,6 +117,18 @@
     color: var(--muted); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
     font-weight: 600;
   }
+  .readout .cell.waves .extras-stack {
+    font-family: var(--mono); display: flex; flex-direction: column; gap: 2px;
+    line-height: 1.15;
+  }
+  .readout .cell.waves .extras-row { font-size: 13px; font-weight: 500; }
+  .readout .cell.waves .extras-row .unit { font-size: 9.5px; color: var(--muted); margin-left: 3px; font-weight: 400; }
+  .readout .cell.waves .extras-row .row-tag {
+    color: var(--muted); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+    font-weight: 600;
+  }
+  .readout .cell.waves .extras-row.hs { color: var(--tws); font-size: 13px; }
+  .readout .cell.waves .extras-row.tp { color: var(--mwp); font-size: 13px; }
 
   .arrowbar {
     display: flex; align-items: center; justify-content: space-between;
@@ -126,6 +138,13 @@
   }
   .arrowbar .scale { display: flex; gap: 10px; align-items: center; font-family: var(--mono); }
   .arrowbar .scale .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+
+  .controls {
+    padding: 8px 18px 4px 18px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    border-top: 1px solid var(--grid);
+    background: rgba(0,0,0,0.10);
+  }
 
   .chart-host { padding: 4px 4px 0 4px; }
   svg { display: block; width: 100%; height: auto; user-select: none; }
@@ -250,6 +269,13 @@
         <div class="label">Pressure</div>
         <div class="value"><span id="r-pres">--</span><span class="unit">hPa</span></div>
       </div>
+      <div class="cell waves" id="cell-waves" style="display:none">
+        <div class="label">Waves</div>
+        <div class="extras-stack">
+          <div class="extras-row hs"><span class="row-tag">hs</span>&nbsp;<span id="r-hs">--</span><span class="unit">m</span></div>
+          <div class="extras-row tp"><span class="row-tag">tp</span>&nbsp;<span id="r-tp">--</span><span class="unit">s</span></div>
+        </div>
+      </div>
     </div>
 
     <div class="arrowbar">
@@ -263,11 +289,7 @@
       </div>
     </div>
 
-    <div class="chart-host">
-      <svg id="chart" viewBox="0 0 1140 552" preserveAspectRatio="xMidYMid meet"></svg>
-    </div>
-
-    <div class="footer">
+    <div class="controls">
       <div class="legend" id="legend">
         <button class="tws active" data-series="tws"><span class="swatch"></span>True Wind Speed</button>
         <button class="gust active" data-series="gust"><span class="swatch"></span>Gust (est.)</button>
@@ -277,6 +299,13 @@
         <button class="convective off" data-series="convective"><span class="swatch" style="background:linear-gradient(90deg,var(--precip) 50%,var(--cape) 50%)"></span>⛈ Precip + CAPE</button>
         <button class="mwp off" data-series="mwp"><span class="swatch"></span>Wave period (s)</button>
       </div>
+    </div>
+
+    <div class="chart-host">
+      <svg id="chart" viewBox="0 0 1140 552" preserveAspectRatio="xMidYMid meet"></svg>
+    </div>
+
+    <div class="footer">
       <div class="meta">
         <span>Total <strong id="m-dist">--</strong></span>
         <span>Duration <strong id="m-dur">--</strong></span>
@@ -778,6 +807,31 @@ function renderWaveChart() {
   });
   waveDot = elw('circle', { cx: 0, cy: 0, r: 4, fill: '#4ec9ff',
     stroke: '#0a1422', 'stroke-width': 1.5, opacity: 0 });
+
+  // Hit area for hover-drag on the wave chart — drives the same setReadout
+  // as the wind chart so both crosshairs stay synchronised.
+  const waveHit = elw('rect', {
+    x: Mw.left, y: Mw.top, width: innerWw, height: innerHw,
+    fill: 'transparent', 'pointer-events': 'all', cursor: 'crosshair'
+  });
+  waveHit.addEventListener('mousemove', (e) => {
+    const rect = svgW.getBoundingClientRect();
+    const xPx = e.clientX - rect.left;
+    // Map screen-px back to viewBox-x using the actual rect width.
+    const vbX = xPx * (W / rect.width);
+    if (vbX < Mw.left || vbX > Mw.left + innerWw) return;
+    // Convert vbX to a timestamp via xScaleW's inverse, then find nearest DATA index.
+    const t_ms = tMin + (vbX - Mw.left) / innerWw * (tMax - tMin);
+    let bestIdx = 0, bestDist = Infinity;
+    for (let i = 0; i < DATA.length; i++) {
+      const d = Math.abs(DATA[i].ts_ms - t_ms);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+    setReadout(bestIdx);
+    if (typeof bridgeRef !== 'undefined' && bridgeRef && bridgeRef.notifyHover) {
+      bridgeRef.notifyHover(DATA[bestIdx].ts_ms);
+    }
+  });
 }
 
 // ---------- Hover handling ----------
@@ -904,6 +958,9 @@ function setReadout(idx) {
       } else if (waveDot) {
         waveDot.setAttribute('opacity', 0);
       }
+      // Update top instrument bar wave cells
+      document.getElementById('r-hs').textContent = wp.swh != null ? wp.swh.toFixed(1) : '—';
+      document.getElementById('r-tp').textContent = wp.mwp != null ? wp.mwp.toFixed(1) : '—';
     }
   }
 }
@@ -988,6 +1045,7 @@ if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined') {
       WAVE_DATA = payload.wave_points || [];
       document.getElementById('waveLabel').textContent = payload.wave_label || '';
       document.getElementById('waveHost').style.display = WAVE_DATA.length ? '' : 'none';
+      document.getElementById('cell-waves').style.display = WAVE_DATA.length ? '' : 'none';
       PASSAGE_START_MS = payload.passage_start_ms !== undefined ? payload.passage_start_ms : null;
       PASSAGE_END_MS = payload.passage_end_ms !== undefined ? payload.passage_end_ms : null;
       document.getElementById('modelLabel').textContent = payload.model_label || '';
