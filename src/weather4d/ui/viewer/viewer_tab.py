@@ -388,12 +388,51 @@ class ViewerTab(QWidget):
         scroll.setWidget(chart_map_splitter)
         right_layout.addWidget(scroll, 1)
 
+        # Outer horizontal splitter: [LibraryPanel] | [chevron + right content]
+        # The chevron lives in a tiny vertical strip on the LEFT edge of `right`
+        # so it's always reachable even when the sidebar is collapsed to 0px.
+        outer_right = QWidget()
+        outer_right_h = QHBoxLayout(outer_right)
+        outer_right_h.setContentsMargins(0, 0, 0, 0)
+        outer_right_h.setSpacing(0)
+
+        self._sidebar_toggle = QPushButton()
+        self._sidebar_toggle.setFlat(True)
+        self._sidebar_toggle.setFixedWidth(18)
+        self._sidebar_toggle.setMinimumHeight(40)
+        from PySide6.QtWidgets import QSizePolicy
+        self._sidebar_toggle.setSizePolicy(
+            self._sidebar_toggle.sizePolicy().horizontalPolicy(),
+            QSizePolicy.Policy.Expanding,
+        )
+        self._sidebar_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sidebar_toggle.setToolTip("Show/hide sidebar (Ctrl+B)")
+        self._sidebar_toggle.clicked.connect(self._toggle_sidebar)
+
+        outer_right_h.addWidget(self._sidebar_toggle)
+        outer_right_h.addWidget(right, 1)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.library_panel)
-        splitter.addWidget(right)
+        splitter.addWidget(outer_right)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([280, 1000])
+        self._outer_splitter = splitter
+
+        # Apply initial sidebar state from config (deferred until showEvent so
+        # the widget has its real width).
+        self._initial_sidebar_w = 280
+        if self._cfg.sidebar_collapsed:
+            splitter.setSizes([0, 1280])
+        else:
+            splitter.setSizes([self._initial_sidebar_w, 1000])
+
+        # Ctrl+B shortcut
+        sc = QShortcut(QKeySequence("Ctrl+B"), self)
+        sc.activated.connect(self._toggle_sidebar)
+
+        self._sidebar_collapsed = self._cfg.sidebar_collapsed
+        self._update_sidebar_chevron(collapsed=self._cfg.sidebar_collapsed)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -583,6 +622,34 @@ class ViewerTab(QWidget):
             pos=(float(p["lat"]), float(p["lon"])),
             cog=cog,
         )
+
+    def _toggle_sidebar(self) -> None:
+        """Collapse / expand the library sidebar."""
+        sp = self._outer_splitter
+        sizes = sp.sizes()
+        if sizes[0] > 0:
+            # Collapse: remember current width.
+            self._last_sidebar_w = sizes[0]
+            sp.setSizes([0, sum(sizes)])
+            self._sidebar_collapsed = True
+            self._update_sidebar_chevron(collapsed=True)
+        else:
+            # Expand: restore last known width or fall back to 280.
+            target = getattr(self, "_last_sidebar_w", self._initial_sidebar_w)
+            total = sum(sizes)
+            sp.setSizes([target, max(0, total - target)])
+            self._sidebar_collapsed = False
+            self._update_sidebar_chevron(collapsed=False)
+        # Persist
+        self._cfg.sidebar_collapsed = self._sidebar_collapsed
+        try:
+            config.save(self._cfg)
+        except OSError as e:
+            log.warning("config.save failed: %s", e)
+
+    def _update_sidebar_chevron(self, *, collapsed: bool) -> None:
+        # Single-character glyph keeps it lightweight.
+        self._sidebar_toggle.setText("▶" if collapsed else "◀")
 
     def _apply_preset(self, preset: str) -> None:
         """Snap the chart/map splitter to a named preset and persist."""

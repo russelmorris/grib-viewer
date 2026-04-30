@@ -56,6 +56,15 @@ class ChooserRow(QWidget):
         routes: list[RouteFile],
         windy_files: list[GribFile] | None = None,
     ) -> None:
+        def _mtime(item):
+            try:
+                return item.path.stat().st_mtime
+            except OSError:
+                return 0.0
+        gribs = sorted(gribs, key=_mtime, reverse=True)
+        routes = sorted(routes, key=_mtime, reverse=True)
+        windy_files = sorted(windy_files or [], key=_mtime, reverse=True)
+
         weather = [g for g in gribs if g.kind == "weather"]
         waves_currents = [g for g in gribs if g.kind in ("waves", "currents", "mixed")]
         self._reload(self.weather_combo, weather)
@@ -69,7 +78,7 @@ class ChooserRow(QWidget):
         self.windy_combo.blockSignals(True)
         self.windy_combo.clear()
         self.windy_combo.addItem("(none)", userData=_WINDY_NONE)
-        for w in (windy_files or []):
+        for w in windy_files:
             self.windy_combo.addItem(w.label, userData=w)
         self.windy_combo.addItem("⟳ Fetch now (Windy ECMWF)", userData=_WINDY_FETCH)
         self.windy_combo.blockSignals(False)

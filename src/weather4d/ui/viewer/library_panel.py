@@ -67,7 +67,14 @@ class LibraryPanel(QWidget):
     def _refresh_lists(self) -> None:
         self.grib_list.clear()
         self.route_list.clear()
-        for g in self.library.gribs:
+        # Sort by path mtime descending (most recent first).  Files that no
+        # longer exist on disk fall to the end (mtime = 0).
+        def _mtime(p):
+            try:
+                return p.path.stat().st_mtime
+            except OSError:
+                return 0.0
+        for g in sorted(self.library.gribs, key=_mtime, reverse=True):
             self.grib_list.addItem(f"{g.label}  ({g.kind})")
-        for r in self.library.routes:
+        for r in sorted(self.library.routes, key=_mtime, reverse=True):
             self.route_list.addItem(r.label)
