@@ -20,6 +20,8 @@ class Variable(StrEnum):
     GUST10M = "gust10m"
     PRECIP = "precip"
     CAPE = "cape"
+    TEMP2M = "temp2m"
+    MSLP = "mslp"
     HS = "hs"
     MWD = "mwd"
     MWP = "mwp"
@@ -123,6 +125,12 @@ class FileSpec:
     # NOMADS g2sub bundles UGRD+VGRD+GUST in one GRIB). Defaults to None;
     # the manifest writer falls back to (variable,) when None.
     variables: tuple[Variable, ...] | None = None
+    # Byte-range list for index-based fetching (ECMWF Open Data only).
+    # Each (offset, length) pair is one GRIB message inside the source file
+    # at ``url``. Concatenating the fetched ranges in offset-order produces
+    # a valid multi-message GRIB at ``target``. ~17× smaller per timestep
+    # than downloading the full-globe-all-vars file.
+    byte_ranges: tuple[tuple[int, int], ...] | None = None
 
 
 class GribSource(ABC):

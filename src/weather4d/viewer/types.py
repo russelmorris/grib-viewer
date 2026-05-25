@@ -33,6 +33,10 @@ class Waypoint:
 
     Set ``synthetic=True`` for waypoints inserted by route densification
     (bisected midpoints between original GPX waypoints).
+
+    ``motoring`` flags the leg arriving at this waypoint as motored (the
+    polar simulation switched to the fixed motoring speed because the wind
+    was too light). The first waypoint of a route is always ``False``.
     """
 
     lat: float
@@ -44,6 +48,7 @@ class Waypoint:
     twa_baked: str
     pres_hpa_baked: float
     synthetic: bool = False
+    motoring: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,8 @@ class RouteFile:
 @dataclass(frozen=True)
 class InterpolatedWaypoint:
     """Result of `interpolate_route(route, t)` — base waypoint fields plus
-    derived `bsp_kt` from leg timing."""
+    derived `bsp_kt` from leg timing. ``motoring`` is the flag of the leg
+    containing the query time (taken from that leg's destination waypoint)."""
 
     lat: float
     lon: float
@@ -70,6 +76,7 @@ class InterpolatedWaypoint:
     cog_deg: float
     twd_deg: float
     bsp_kt: float
+    motoring: bool = False
 
 
 @dataclass

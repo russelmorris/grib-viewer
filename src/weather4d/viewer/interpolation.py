@@ -294,6 +294,7 @@ def interpolate_route(route: RouteFile, t: datetime) -> InterpolatedWaypoint:
             )
             return InterpolatedWaypoint(
                 lat=lat, lon=lon, time=t, cog_deg=cog, twd_deg=twd, bsp_kt=bsp,
+                motoring=b.motoring,
             )
     raise RuntimeError("interpolate_route: failed to bracket time")
 
@@ -309,6 +310,7 @@ def _from_waypoint_with_bsp(
     return InterpolatedWaypoint(
         lat=wp.lat, lon=wp.lon, time=wp.time,
         cog_deg=wp.cog_deg, twd_deg=wp.twd_deg, bsp_kt=bsp,
+        motoring=leg_b.motoring,
     )
 
 

@@ -78,6 +78,34 @@ def test_interpolate_route_clamps_after_eta(sample_gpx: Path) -> None:
     assert wp.lon == route.waypoints[-1].lon
 
 
+def test_interpolate_route_propagates_motoring_flag(tmp_path: Path) -> None:
+    """interpolate_route copies the `motoring` flag from the destination
+    waypoint of the leg containing the query time."""
+    from datetime import UTC, datetime
+
+    from weather4d.viewer.types import RouteFile, Waypoint
+
+    t0 = datetime(2026, 5, 8, tzinfo=UTC)
+
+    def _wp(lon: float, t: datetime, motoring: bool) -> Waypoint:
+        return Waypoint(lat=0.0, lon=lon, time=t, cog_deg=90.0, twd_deg=0.0,
+                        tws_kt_baked=0.0, twa_baked="0S", pres_hpa_baked=0.0,
+                        motoring=motoring)
+
+    wps = (
+        _wp(0.0, t0, False),
+        _wp(1.0, t0 + timedelta(hours=10), True),    # leg 0->1 motored
+        _wp(2.0, t0 + timedelta(hours=20), False),   # leg 1->2 sailed
+    )
+    route = RouteFile(path=tmp_path / "r.gpx", label="r", source_model="Plain",
+                      departure=wps[0].time, eta=wps[-1].time,
+                      total_nm=0.0, waypoints=wps)
+    # A time inside leg 0->1 takes the destination wp[1].motoring = True.
+    assert interpolate_route(route, t0 + timedelta(hours=5)).motoring is True
+    # A time inside leg 1->2 takes the destination wp[2].motoring = False.
+    assert interpolate_route(route, t0 + timedelta(hours=15)).motoring is False
+
+
 def test_sample_grib_2d_uses_bilinear_interp(repo_root: Path) -> None:
     """A single-step GRIB has shape (lat, lon). The interp must use the
     actual requested lat/lon, not silently return the top-left corner."""

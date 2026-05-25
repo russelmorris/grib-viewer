@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
+from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 
@@ -15,6 +16,15 @@ class ViewerMap(QWebEngineView):
 
     def __init__(self) -> None:
         super().__init__()
+        # Allow the locally-loaded HTML page to load PNG overlays from
+        # other local files (rendered into the project's tmp dir). Without
+        # this, Leaflet silently fails to fetch the image and the overlay
+        # never paints.
+        settings = self.settings()
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         html_path = Path(__file__).parent / "viewer_map.html"
         self.setUrl(QUrl.fromLocalFile(str(html_path)))
 
@@ -37,3 +47,21 @@ class ViewerMap(QWebEngineView):
 
     def set_boat(self, lat: float, lon: float, cog_deg: float) -> None:
         self.page().runJavaScript(f"setBoat({lat}, {lon}, {cog_deg});")
+
+    def set_passage_markers(
+        self, markers: list[tuple[float, float, float]]
+    ) -> None:
+        """Plot static breadcrumb boat icons at every (lat, lon, cog) tuple.
+        The markers are non-interactive so they don't intercept map clicks."""
+        coords = "[" + ",".join(
+            f"[{la},{lo},{cog}]" for la, lo, cog in markers
+        ) + "]"
+        self.page().runJavaScript(f"setPassageMarkers({coords});")
+
+    def invalidate_size(self) -> None:
+        """Tell Leaflet to recompute its container dimensions. Call after the
+        widget's parent splitter changes orientation or resizes drastically;
+        without this Leaflet often shows a blank tile area."""
+        self.page().runJavaScript(
+            "if (window.map && map.invalidateSize) map.invalidateSize(true);"
+        )

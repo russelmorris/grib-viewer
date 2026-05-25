@@ -7,7 +7,7 @@ makes it unit-testable without instantiating a QApplication.
 
 from __future__ import annotations
 
-PRESETS: tuple[str, ...] = ("map_full", "50_50", "chart_full")
+PRESETS: tuple[str, ...] = ("map_full", "50_50", "chart_full", "side_by_side")
 _DEFAULT = "50_50"
 
 # Minimum chart height when "map_full" is active so the user can still see
@@ -16,8 +16,11 @@ _CHART_MIN_PX = 200
 
 
 def preset_sizes(preset: str, *, total: int) -> list[int]:
-    """Return ``[chart, map]`` sizes that sum to ``total`` for the given preset."""
-    if preset == "50_50":
+    """Return ``[chart, map]`` sizes that sum to ``total`` for the given preset.
+
+    The ``side_by_side`` preset returns 50/50 sizes — its semantics differ
+    only in the splitter ORIENTATION, which the widget swaps separately."""
+    if preset in ("50_50", "side_by_side"):
         half = total // 2
         return [half, total - half]
     if preset == "chart_full":
@@ -27,8 +30,14 @@ def preset_sizes(preset: str, *, total: int) -> list[int]:
     raise ValueError(f"unknown preset: {preset!r}")
 
 
+def is_horizontal(preset: str) -> bool:
+    """Whether the preset wants a left/right (horizontal) splitter rather
+    than the default top/bottom (vertical) layout."""
+    return preset == "side_by_side"
+
+
 def next_preset(current: str) -> str:
-    """Cycle: map_full → 50_50 → chart_full → map_full. Unknown → default."""
+    """Cycle: map_full → 50_50 → chart_full → side_by_side → map_full."""
     if current not in PRESETS:
         return _DEFAULT
     i = PRESETS.index(current)

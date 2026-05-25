@@ -75,6 +75,13 @@ class LibraryPanel(QWidget):
 
     def add_folder(self, folder: Path) -> None:
         self.library.scan_folder(folder)
+        # Pick up any previously-completed passage downloads (bundle.json
+        # manifests) sitting in `<folder>/_downloads/`. The walk in scan_folder
+        # deliberately skips _downloads to avoid registering 300 raw files;
+        # the bundle scanner registers them as one logical unit instead.
+        downloads = folder / "_downloads"
+        if downloads.exists():
+            self.library.scan_for_bundles(downloads)
         cfg = config.load()
         if folder not in cfg.library_folders:
             cfg.library_folders = [*cfg.library_folders, folder]

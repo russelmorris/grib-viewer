@@ -22,9 +22,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
+from .interpolation import _open_grib_dataset
 from .types import GribFile
 
-ScalarVar = Literal["precip", "cape", "Hs", "current_speed"]
+ScalarVar = Literal["precip", "cape", "Hs", "current_speed", "wind_speed"]
 
 # cfgrib shortName aliases (keep in sync with instruments.py).
 _U_KEYS = ("10u", "u10", "UGRD")
@@ -48,7 +49,7 @@ def render_wind_barbs(
     barb_density_deg: float = 1.5,
 ) -> tuple[float, float, float, float]:
     """Render wind barbs at the given time as a transparent PNG."""
-    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ds = _open_grib_dataset(grib.path)
     try:
         u_name = _first_present_var(ds, _U_KEYS)
         v_name = _first_present_var(ds, _V_KEYS)
@@ -99,7 +100,7 @@ def render_scalar_heatmap(
     out_path: Path,
 ) -> tuple[float, float, float, float]:
     """Render one scalar variable as a color heatmap (alpha 0.45)."""
-    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ds = _open_grib_dataset(grib.path)
     try:
         data = _scalar_for(ds, var, t)
         if data is None:
@@ -134,7 +135,7 @@ def render_pressure_isobars(
     out_path: Path,
 ) -> tuple[float, float, float, float]:
     """Render pressure as faded gray contour lines."""
-    ds = xr.open_dataset(grib.path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ds = _open_grib_dataset(grib.path)
     try:
         lats = ds["latitude"].values.copy()
         lons = _normalize_lons(ds["longitude"].values.copy())
@@ -168,10 +169,15 @@ def render_pressure_isobars(
         ax = fig.add_axes((0, 0, 1, 1))
         ax.set_xlim(bbox[1], bbox[3])
         ax.set_ylim(bbox[0], bbox[2])
-        ax.contour(
+        # Use a strong contrast (near-black, full-opacity-ish) and wider
+        # lines so isobars read clearly through the wind-speed colour fill.
+        cs = ax.contour(
             lons_sorted, lats, p_arr / 100.0,
-            levels=20, colors="#888", linewidths=0.6, alpha=0.35,
+            levels=20, colors="#1c1c1c", linewidths=1.0, alpha=0.85,
         )
+        # Inline pressure-value labels every other contour for orientation.
+        ax.clabel(cs, cs.levels[::2], inline=True, fontsize=8,
+                  fmt="%d", colors="#1c1c1c")
         ax.set_axis_off()
         fig.savefig(out_path, dpi=120, transparent=True, pad_inches=0)
         plt.close(fig)
@@ -281,6 +287,17 @@ def _scalar_for(ds: xr.Dataset, var: ScalarVar, t: datetime) -> np.ndarray | Non
         if u is None or v is None:
             return None
         return np.hypot(u, v)
+    if var == "wind_speed":
+        u_name = _first_present_var(ds, _U_KEYS)
+        v_name = _first_present_var(ds, _V_KEYS)
+        if u_name is None or v_name is None:
+            return None
+        u = _slice_at_time(ds, u_name, t)
+        v = _slice_at_time(ds, v_name, t)
+        if u is None or v is None:
+            return None
+        # Convert to knots — colour ramps look natural over 0..40 kt.
+        return np.hypot(u, v) * _MS_TO_KT
     keymap: dict[str, tuple[str, ...]] = {
         "precip": _PRECIP_RATE_KEYS + _PRECIP_ACC_KEYS,
         "cape": _CAPE_KEYS,
@@ -298,4 +315,7 @@ def _cmap_for(var: ScalarVar) -> str:
         "cape": "YlOrRd",
         "Hs": "viridis_r",
         "current_speed": "viridis",
+        # Sailing convention: light = blue/green, mid = yellow, strong = red.
+        # 'turbo' or 'jet' both work; 'turbo' is more colour-blind friendly.
+        "wind_speed": "turbo",
     }[var]

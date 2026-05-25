@@ -32,8 +32,12 @@ class Config:
     last_source: str = "noaa_gfs"
     concurrency: int = 4
     library_folders: list[Path] = field(default_factory=list)
-    splitter_preset: str = "50_50"  # "map_full" | "50_50" | "chart_full"
-    sidebar_collapsed: bool = False
+    splitter_preset: str = "50_50"  # "map_full" | "50_50" | "chart_full" | "side_by_side"
+    sidebar_collapsed: bool = True
+    # Remembered departure datetimes per plain GPX route (ISO UTC string),
+    # keyed by absolute file path. Lets the viewer auto-restore the last
+    # chosen departure when the user re-selects a familiar route.
+    route_departures: dict[str, str] = field(default_factory=dict)
 
 
 def load() -> Config:
@@ -47,7 +51,8 @@ def load() -> Config:
         concurrency=int(raw.get("concurrency", 4)),
         library_folders=[Path(p) for p in raw.get("library_folders", [])],
         splitter_preset=raw.get("splitter_preset", "50_50"),
-        sidebar_collapsed=bool(raw.get("sidebar_collapsed", False)),
+        sidebar_collapsed=bool(raw.get("sidebar_collapsed", True)),
+        route_departures=dict(raw.get("route_departures") or {}),
     )
 
 

@@ -41,6 +41,27 @@ def test_set_data_does_not_raise(qt_app) -> None:
     chart.set_data(payload)  # Must not raise (queues until loadFinished)
 
 
+def test_set_data_before_load_finished_is_emitted_after(qt_app) -> None:
+    """Regression: prior code checked url().isEmpty() to decide whether the
+    page was loaded. Since setUrl() populates url() immediately, an early
+    set_data() would emit dataReady before JS had registered the listener
+    and the payload was silently dropped (visible as a blank chart on slow
+    page loads, e.g. RDP)."""
+    chart = WindChart()
+    captured: list[str] = []
+    chart._bridge.dataReady.connect(captured.append)
+
+    payload = {"model_label": "x", "passage_start_ms": 0, "passage_end_ms": 0, "points": []}
+    chart.set_data(payload)
+    # Page hasn't finished loading yet — must not have emitted.
+    assert captured == []
+
+    chart._on_load_finished(True)
+    # Now the held payload should have flushed exactly once.
+    assert len(captured) == 1
+    assert "model_label" in captured[0]
+
+
 def test_wind_chart_exposes_hover_changed_signal(qt_app) -> None:
     chart = WindChart()
     assert hasattr(chart, "hover_changed")

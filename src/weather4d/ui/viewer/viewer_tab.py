@@ -8,7 +8,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -47,9 +47,11 @@ _MS_TO_KT = 1.943844
 _U_KEYS = ("10u", "u10", "UGRD")
 _V_KEYS = ("10v", "v10", "VGRD")
 _GUST_KEYS = ("10fg", "i10fg", "GUST")
-_SWH_KEYS = ("swh", "shww", "shts", "VHM0", "HTSGW")
-_MWD_KEYS = ("mwd", "mdww", "VMDR", "WVDIR")
-_MWP_KEYS = ("mwp", "mpww", "pp1d", "VTPK", "PERPW")
+_SWH_KEYS = ("swh", "shww", "shts", "VHM0", "HTSGW", "htsgw")
+# Add NCEP gfswave conventions: dirpw (primary wave direction) and perpw
+# (primary wave period) sit alongside ECMWF's mwd/mwp and CMEMS's VMDR/VTPK.
+_MWD_KEYS = ("mwd", "mdww", "VMDR", "WVDIR", "DIRPW", "dirpw")
+_MWP_KEYS = ("mwp", "mpww", "pp1d", "VTPK", "PERPW", "perpw")
 
 
 def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
@@ -62,6 +64,12 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
     refresh time at ~5s for a 14-day GFS, which is tolerable for a one-shot
     chooser change.
     """
+    # Windy point-forecast NetCDFs use (waypoint, time) dims and bypass the
+    # grid-sampling path. Detect by source attr or by path location.
+    if (weather.path.suffix.lower() == ".nc" and
+            "_windy_cache" in weather.path.as_posix()):
+        return _build_windy_chart_payload(weather, route)
+
     times = list_grib_times(weather)
     if not times:
         return {}
@@ -79,6 +87,7 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
         lat = lon = None
         cog = 0
         sog: float | None = None
+        motoring = False
 
         if route is not None:
             if t < route.departure:
@@ -92,6 +101,7 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
                 wp_i = interpolate_route(route, t)
                 lat, lon, cog = wp_i.lat, wp_i.lon, int(wp_i.cog_deg)
                 sog = round(wp_i.bsp_kt, 2)
+                motoring = wp_i.motoring
         else:
             lat = (weather.bbox.north + weather.bbox.south) / 2
             lon_raw = (weather.bbox.east + weather.bbox.west) / 2
@@ -108,6 +118,7 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
             "cog": cog,
             "in_passage": in_passage,
             "sog": sog,
+            "motoring": motoring,
         })
 
     # ONE batch GRIB open for all timesteps — 20× faster than per-step opens.
@@ -186,6 +197,7 @@ def _build_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
             "cape": cape,
             "brg": cog,
             "sog": sog,
+            "motoring": m["motoring"],
             "leg_nm": 0,
             "cum_nm": 0,
             "in_passage": in_passage,
@@ -209,6 +221,12 @@ def _build_wave_payload(
     where waves data is missing."""
     if not times:
         return {}
+
+    # Windy point-forecast wave NCs use (waypoint, time) dims and bypass the
+    # GRIB grid-sampling path. Detect by file location.
+    if (waves.path.suffix.lower() == ".nc" and
+            "_windy_cache" in waves.path.as_posix()):
+        return _build_windy_wave_chart_payload(waves, route, times)
 
     # Find the first / last route waypoints whose lat,lon return non-NaN
     # wave data, so we can use them for pre/post-passage timesteps.  The
@@ -319,22 +337,37 @@ def _build_wave_payload(
     }
 
 
-def _build_map_overlays(weather: GribFile, tmpdir: Path) -> list[tuple]:
-    """Render the three map raster layers and return their descriptors.
+def _build_map_overlays(weather: GribFile, tmpdir: Path,
+                         t: datetime | None = None) -> list[tuple]:
+    """Render the four map raster layers at a single time and return their
+    descriptors. Returns a list of (layer_name, file_uri, south, west,
+    north, east).
 
-    Returns a list of (layer_name, file_uri, south, west, north, east).
+    ``t`` defaults to the GRIB's mid-time (used at chart-refresh time).
+    Pass an explicit time to render at the chart's playhead position.
+
     Runs on the main thread (matplotlib + cfgrib both not thread-safe).
     """
     times = list_grib_times(weather)
     if not times:
         return []
-    t = times[len(times) // 2]
+    if t is None:
+        t = times[len(times) // 2]
+    else:
+        # Clamp to the GRIB's covered range so we never extrapolate.
+        if t < times[0]:
+            t = times[0]
+        elif t > times[-1]:
+            t = times[-1]
 
     results: list[tuple] = []
+    # Layer order matters for visual stacking — earlier = bottom.
+    # Wind-speed colour shade FIRST (bottom), barbs ON TOP, isobars highest.
     for layer_name, render_fn, kwargs in (
-        ("pressure", render_pressure_isobars, {}),
-        ("wind", render_wind_barbs, {}),
+        ("wind_speed", render_scalar_heatmap, {"var": "wind_speed"}),
         ("precip", render_scalar_heatmap, {"var": "precip"}),
+        ("wind", render_wind_barbs, {"barb_density_deg": 3.0}),
+        ("pressure", render_pressure_isobars, {}),
     ):
         try:
             out = tmpdir / f"{layer_name}_{int(t.timestamp())}.png"
@@ -345,6 +378,223 @@ def _build_map_overlays(weather: GribFile, tmpdir: Path) -> list[tuple]:
         except Exception as e:
             log.warning("%s render failed: %s", layer_name, e)
     return results
+
+
+def _passage_markers(route: RouteFile, *, max_gap_h: float
+                      ) -> list[tuple[float, float, float]]:
+    """Compute (lat, lon, cog_deg) tuples for breadcrumb boat icons along a
+    route. Always emits one per waypoint; inserts linearly-interpolated
+    intermediates whenever the elapsed time between successive waypoints
+    exceeds ``max_gap_h`` hours so the user always sees a boat at least
+    every ``max_gap_h`` hours."""
+    out: list[tuple[float, float, float]] = []
+    wps = route.waypoints
+    if not wps:
+        return out
+    for i, wp in enumerate(wps):
+        out.append((wp.lat, wp.lon, float(wp.cog_deg)))
+        if i + 1 >= len(wps):
+            continue
+        nxt = wps[i + 1]
+        dt_h = (nxt.time - wp.time).total_seconds() / 3600.0
+        if dt_h <= max_gap_h:
+            continue
+        n_intermediates = int(dt_h // max_gap_h)
+        for j in range(1, n_intermediates + 1):
+            frac = (j * max_gap_h) / dt_h
+            if frac >= 1.0:
+                break
+            lat = wp.lat + (nxt.lat - wp.lat) * frac
+            lon = wp.lon + (nxt.lon - wp.lon) * frac
+            out.append((lat, lon, float(wp.cog_deg)))
+    return out
+
+
+def _is_plain_route(route: RouteFile) -> bool:
+    """A route lacks PredictWind-style baked wind data → it was parsed via the
+    plain-GPX fallback. Marker: source_model is one of {Plain, Windy} OR every
+    waypoint has tws_kt_baked == 0 (the default the fallback parser sets)."""
+    if route.source_model.lower() in ("plain", "windy"):
+        return True
+    return all(wp.tws_kt_baked == 0.0 for wp in route.waypoints)
+
+
+def _build_windy_chart_payload(weather: GribFile, route: RouteFile | None) -> dict:
+    """Sample a Windy point-forecast NetCDF (dims: waypoint, time) onto a
+    chart payload. For each NC timestep, finds the boat's interpolated
+    position via the route, picks the nearest NC waypoint by great-circle
+    distance, reads u10/v10/msl/prate/i10fg, computes TWS/TWD/TWA."""
+    import xarray as xr
+
+    if route is None:
+        return {}
+
+    ds = xr.open_dataset(weather.path, engine="netcdf4")
+    try:
+        wp_lats = ds["waypoint_lat"].values
+        wp_lons = ds["waypoint_lon"].values
+        time_vals = ds["time"].values
+        u_arr = ds["u10"].values if "u10" in ds.data_vars else None
+        v_arr = ds["v10"].values if "v10" in ds.data_vars else None
+        if u_arr is None or v_arr is None:
+            return {}
+        msl_arr = ds["msl"].values if "msl" in ds.data_vars else None
+        prate_arr = ds["prate"].values if "prate" in ds.data_vars else None
+        gust_arr = ds["i10fg"].values if "i10fg" in ds.data_vars else None
+    finally:
+        ds.close()
+
+    times = [datetime.fromtimestamp(int(t.astype("datetime64[s]").astype("int64")),
+                                      tz=UTC) for t in time_vals]
+
+    passage_start_ms = int(route.departure.timestamp() * 1000)
+    passage_end_ms = int(route.eta.timestamp() * 1000)
+
+    points: list[dict] = []
+    for ti, t in enumerate(times):
+        ts_ms = int(t.timestamp() * 1000)
+        in_passage = (route.departure <= t <= route.eta)
+        if t < route.departure:
+            wp = route.waypoints[0]
+        elif t > route.eta:
+            wp = route.waypoints[-1]
+        else:
+            wp = interpolate_route(route, t)
+        boat_lat, boat_lon = wp.lat, wp.lon
+        cog = int(wp.cog_deg)
+        sog = round(wp.bsp_kt, 2) if in_passage else None
+
+        # Nearest NC waypoint by simple equirectangular distance.
+        dlat = wp_lats - boat_lat
+        dlon = wp_lons - boat_lon
+        d2 = dlat * dlat + dlon * dlon
+        wi = int(d2.argmin())
+
+        u = float(u_arr[wi, ti])
+        v = float(v_arr[wi, ti])
+        if not (math.isfinite(u) and math.isfinite(v)):
+            tws = 0.0; twd = 0; twa = 0
+        else:
+            tws = math.hypot(u, v) * _MS_TO_KT
+            twd = int(math.degrees(math.atan2(-u, -v)) % 360)
+            twa = ((twd - cog + 540) % 360) - 180
+
+        pres_pa = float(msl_arr[wi, ti]) if msl_arr is not None else float("nan")
+        pres_hpa = int(pres_pa / 100.0) if math.isfinite(pres_pa) else 0
+        prate = float(prate_arr[wi, ti]) if prate_arr is not None else 0.0
+        prate = prate if math.isfinite(prate) else 0.0
+        # Compute leg distance for cum_nm
+        if not points:
+            cum_nm = 0.0
+            leg_nm = 0.0
+        else:
+            prev = points[-1]
+            from ...viewer.wind_math import _great_circle_nm  # internal helper
+            try:
+                leg_nm = _great_circle_nm(prev["lat"], prev["lon"], boat_lat, boat_lon)
+            except Exception:
+                leg_nm = 0.0
+            cum_nm = prev["cum_nm"] + leg_nm
+
+        points.append({
+            "lat": boat_lat,
+            "lon": boat_lon,
+            "t": t.isoformat(),
+            "ts_ms": ts_ms,
+            "tws": round(tws, 1),
+            "twd": twd,
+            "twa": twa,
+            "twa_abs": abs(twa),
+            "twa_side": "P" if twa < 0 else "S",
+            "pres": pres_hpa,
+            "brg": cog,
+            "sog": sog,
+            "motoring": bool(wp.motoring) if in_passage else False,
+            "leg_nm": round(leg_nm, 2),
+            "cum_nm": round(cum_nm, 2),
+            "in_passage": in_passage,
+            "prate": prate,
+        })
+
+    return {
+        "model_label": weather.label,
+        "passage_start_ms": passage_start_ms,
+        "passage_end_ms": passage_end_ms,
+        "points": points,
+    }
+
+
+def _build_windy_wave_chart_payload(
+    waves: GribFile, route: RouteFile | None, times: list[datetime]
+) -> dict:
+    """Sample a Windy ECMWF-WAM NetCDF (dims: waypoint, time) onto the wave
+    chart's payload shape. Aligns with the wind chart's ``times`` axis: for
+    each ``t`` in ``times``, finds the boat position via the route, picks
+    the nearest NC waypoint, reads swh/mwd/mwp, returns a point with the
+    same ts_ms key the regular wave path uses."""
+    import xarray as xr
+
+    if route is None:
+        return {}
+    ds = xr.open_dataset(waves.path, engine="netcdf4")
+    try:
+        wp_lats = ds["waypoint_lat"].values
+        wp_lons = ds["waypoint_lon"].values
+        nc_times = ds["time"].values
+        swh_arr = ds["swh"].values if "swh" in ds.data_vars else None
+        mwd_arr = ds["mwd"].values if "mwd" in ds.data_vars else None
+        mwp_arr = ds["mwp"].values if "mwp" in ds.data_vars else None
+    finally:
+        ds.close()
+    if swh_arr is None and mwd_arr is None and mwp_arr is None:
+        return {}
+
+    # Convert nc_times to UTC datetimes for nearest-time lookup.
+    nc_times_dt = [
+        datetime.fromtimestamp(int(t.astype("datetime64[s]").astype("int64")), tz=UTC)
+        for t in nc_times
+    ]
+    nc_times_ms = [int(t.timestamp() * 1000) for t in nc_times_dt]
+
+    points: list[dict] = []
+    for t in times:
+        target_ms = int(t.timestamp() * 1000)
+        # Nearest NC time index
+        ti = min(range(len(nc_times_ms)), key=lambda i: abs(nc_times_ms[i] - target_ms))
+
+        in_passage = (route.departure <= t <= route.eta)
+        if t < route.departure:
+            wp = route.waypoints[0]
+        elif t > route.eta:
+            wp = route.waypoints[-1]
+        else:
+            wp = interpolate_route(route, t)
+        boat_lat, boat_lon = wp.lat, wp.lon
+        cog = int(wp.cog_deg)
+
+        dlat = wp_lats - boat_lat
+        dlon = wp_lons - boat_lon
+        d2 = dlat * dlat + dlon * dlon
+        wi = int(d2.argmin())
+
+        def _at(arr):
+            if arr is None:
+                return None
+            v = float(arr[wi, ti])
+            return v if math.isfinite(v) else None
+
+        swh = _at(swh_arr)
+        mwd = _at(mwd_arr)
+        mwp = _at(mwp_arr)
+        points.append({
+            "ts_ms": target_ms,
+            "swh": round(swh, 2) if swh is not None else None,
+            "mwd": int(round(mwd)) % 360 if mwd is not None else None,
+            "mwp": round(mwp, 1) if mwp is not None else None,
+            "cog": cog,
+            "in_passage": in_passage,
+        })
+    return {"model_label": waves.label, "points": points}
 
 
 def _merge_chart_payloads(pw: dict, windy: dict | None) -> dict:
@@ -377,6 +627,76 @@ def _merge_chart_payloads(pw: dict, windy: dict | None) -> dict:
     }
 
 
+class _PassageDownloadThread(QThread):
+    """Runs the multi-source GRIB download in the background. Emits
+    per-event ``progress`` so the viewer can drive a status dialog without
+    blocking the UI. Decouples ~3-10 minutes of network I/O from the Qt
+    event loop."""
+
+    progress = Signal(str, dict)         # (event, info)
+    finished_with_paths = Signal(list)    # list[str] — written file paths
+    failed = Signal(str)                  # human-readable error
+
+    def __init__(self, route, out_root: Path, parent=None) -> None:
+        super().__init__(parent)
+        self._route = route
+        self._out_root = out_root
+
+    def run(self) -> None:
+        from ...passage_download import download_passage
+
+        def cb(event: str, info: dict) -> None:
+            self.progress.emit(event, info)
+
+        try:
+            results = download_passage(
+                self._route, self._out_root, progress_cb=cb,
+            )
+        except Exception as e:
+            self.failed.emit(str(e))
+            return
+
+        paths: list[str] = []
+        for _label, file_results in results.items():
+            for fr in file_results:
+                if fr.status == "ok" and fr.final_path is not None:
+                    paths.append(str(fr.final_path))
+        self.finished_with_paths.emit(paths)
+
+
+class _WindyFetchThread(QThread):
+    """Background thread that runs the Camoufox login + per-waypoint Windy
+    fetch + NetCDF write. Decouples the ~50-second blocking work from the Qt
+    event loop so the viewer stays responsive."""
+
+    progress = Signal(str, str)              # (stage, message)
+    finished_with_paths = Signal(list)        # list[str] — NetCDF paths written
+    failed = Signal(str)                      # human-readable error
+
+    def __init__(self, gpx_path: Path, parent=None) -> None:
+        super().__init__(parent)
+        self._gpx_path = gpx_path
+
+    def run(self) -> None:
+        from ...sources.windy_direct import fetch_route_to_netcdf
+
+        def cb(stage: str, info: dict) -> None:
+            if stage in ("fetch_wind", "fetch_waves") and "done" in info:
+                msg = f"{stage} {info['done']}/{info['total']} (ok={info.get('ok',0)})"
+            elif stage == "creds":
+                msg = f"creds captured (refTime={info.get('refTime')})"
+            else:
+                msg = ", ".join(f"{k}={v}" for k, v in info.items())
+            self.progress.emit(stage, msg)
+
+        try:
+            outs = fetch_route_to_netcdf(self._gpx_path, on_progress=cb)
+        except Exception as e:
+            self.failed.emit(str(e))
+            return
+        self.finished_with_paths.emit([str(p) for p in outs])
+
+
 class ViewerTab(QWidget):
     """Top-level Viewer tab. Assembles all sub-widgets and owns the
     `ActiveSelection` state machine."""
@@ -392,6 +712,16 @@ class ViewerTab(QWidget):
         # GRIB. Populated each time _refresh_from_selection completes.
         self._cached_points: list[dict] = []
 
+        # Debounce timer: scrubbing the chart slider fires hover_changed at
+        # ~60 Hz; we only want to re-render the map overlays once the user
+        # pauses for ~300 ms. Single-shot QTimer that gets restarted on
+        # every hover and fires _render_overlays_at_playhead when it elapses.
+        from PySide6.QtCore import QTimer
+        self._overlay_refresh_timer = QTimer(self)
+        self._overlay_refresh_timer.setSingleShot(True)
+        self._overlay_refresh_timer.setInterval(300)
+        self._overlay_refresh_timer.timeout.connect(self._render_overlays_at_playhead)
+
         self.library_panel = LibraryPanel()
         self.library_panel.setMaximumWidth(280)
         self.library_panel.library_changed.connect(self._repopulate_choosers)
@@ -404,6 +734,7 @@ class ViewerTab(QWidget):
         self.chooser_row = ChooserRow()
         self.chooser_row.selection_changed.connect(self._refresh_from_selection)
         self.chooser_row.request_windy_fetch.connect(self._fetch_windy)
+        self.chooser_row.bundle_changed.connect(self._on_bundle_changed)
         right_layout.addWidget(self.chooser_row)
 
         self.instrument_strip = InstrumentStrip()
@@ -431,8 +762,95 @@ class ViewerTab(QWidget):
         self._btn_map_full = _make_btn("Map ▣", "map_full")
         self._btn_5050     = _make_btn("50/50", "50_50")
         self._btn_chart    = _make_btn("Chart ▣", "chart_full")
-        for b in (self._btn_map_full, self._btn_5050, self._btn_chart):
+        self._btn_side     = _make_btn("◧ Side-by-side", "side_by_side")
+        for b in (self._btn_map_full, self._btn_5050, self._btn_chart, self._btn_side):
             preset_layout.addWidget(b)
+
+        # Passage save/open buttons — capture/restore the {route, weather,
+        # waves, windy NC, splitter preset} bundle by name.
+        preset_layout.addSpacing(16)
+        self._btn_set_departure = QPushButton("📅 Set Departure")
+        self._btn_set_departure.setFlat(True); self._btn_set_departure.setFixedHeight(22)
+        self._btn_set_departure.setToolTip(
+            "For plain GPX routes (no embedded times), set the departure "
+            "datetime — used to anchor the polar simulation."
+        )
+        self._btn_set_departure.clicked.connect(self._set_departure)
+        preset_layout.addWidget(self._btn_set_departure)
+
+        # Boat speed model: Outremer 55 polar (uses currently-selected weather
+        # GRIB or Windy NC for wind) OR a fixed user-typed kt value. Only
+        # affects plain routes — PredictWind times come from the file.
+        from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLabel
+        preset_layout.addSpacing(16)
+        preset_layout.addWidget(QLabel("Boat speed:"))
+        self._speed_mode_combo = QComboBox()
+        self._speed_mode_combo.addItem("Outremer 55 polar", "polar")
+        self._speed_mode_combo.addItem("Fixed", "fixed")
+        self._speed_mode_combo.currentIndexChanged.connect(self._on_speed_mode_change)
+        preset_layout.addWidget(self._speed_mode_combo)
+        self._fixed_speed_spin = QDoubleSpinBox()
+        self._fixed_speed_spin.setRange(0.1, 30.0)
+        self._fixed_speed_spin.setDecimals(2)
+        self._fixed_speed_spin.setSingleStep(0.5)
+        self._fixed_speed_spin.setSuffix(" kt")
+        self._fixed_speed_spin.setValue(6.0)
+        self._fixed_speed_spin.setEnabled(False)  # only when "Fixed" is active
+        self._fixed_speed_spin.editingFinished.connect(self._on_fixed_speed_change)
+        preset_layout.addWidget(self._fixed_speed_spin)
+        self._speed_mode = "polar"
+        self._fixed_speed_kt = 6.0
+
+        # Light-air motoring (polar mode only): when the polar predicts a boat
+        # speed below "Motor below", the leg motors at the "Motor at" speed.
+        self._motor_min_spin = QDoubleSpinBox()
+        self._motor_min_spin.setRange(0.0, 20.0)
+        self._motor_min_spin.setDecimals(1)
+        self._motor_min_spin.setSingleStep(0.5)
+        self._motor_min_spin.setValue(4.0)
+        self._motor_min_spin.setPrefix("motor < ")
+        self._motor_min_spin.setSuffix(" kt")
+        self._motor_min_spin.setToolTip(
+            "Motor when the polar predicts a boat speed below this. "
+            "Set to 0 to never motor."
+        )
+        self._motor_min_spin.editingFinished.connect(self._reapply_speed_model)
+        preset_layout.addWidget(self._motor_min_spin)
+        self._motor_speed_spin = QDoubleSpinBox()
+        self._motor_speed_spin.setRange(0.1, 30.0)
+        self._motor_speed_spin.setDecimals(1)
+        self._motor_speed_spin.setSingleStep(0.5)
+        self._motor_speed_spin.setValue(7.5)
+        self._motor_speed_spin.setPrefix("motor @ ")
+        self._motor_speed_spin.setSuffix(" kt")
+        self._motor_speed_spin.setToolTip(
+            "Fixed boat speed used while motoring through light air."
+        )
+        self._motor_speed_spin.editingFinished.connect(self._reapply_speed_model)
+        preset_layout.addWidget(self._motor_speed_spin)
+
+        preset_layout.addSpacing(16)
+        self._btn_download_passage = QPushButton("⬇ Download for passage")
+        self._btn_download_passage.setFlat(True)
+        self._btn_download_passage.setFixedHeight(22)
+        self._btn_download_passage.setToolTip(
+            "Download GFS atmospheric (16d) + GFS waves + CMEMS currents "
+            "for the selected route's geography (bbox = route + 10°)."
+        )
+        self._btn_download_passage.clicked.connect(self._download_passage)
+        preset_layout.addWidget(self._btn_download_passage)
+
+        preset_layout.addSpacing(16)
+        self._btn_save_passage = QPushButton("💾 Save Passage")
+        self._btn_save_passage.setFlat(True); self._btn_save_passage.setFixedHeight(22)
+        self._btn_save_passage.clicked.connect(self._save_passage)
+        self._btn_open_passage = QPushButton("📂 Open Passage")
+        self._btn_open_passage.setFlat(True); self._btn_open_passage.setFixedHeight(22)
+        self._btn_open_passage.clicked.connect(self._open_passage)
+        preset_layout.addWidget(self._btn_save_passage)
+        preset_layout.addWidget(self._btn_open_passage)
+        QShortcut(QKeySequence("Ctrl+Shift+S"), self).activated.connect(self._save_passage)
+        QShortcut(QKeySequence("Ctrl+Shift+O"), self).activated.connect(self._open_passage)
 
         right_layout.addWidget(preset_row)
 
@@ -451,8 +869,9 @@ class ViewerTab(QWidget):
 
         chart_map_splitter = self._chart_map_splitter
 
-        # Keyboard shortcuts: Ctrl+1 / Ctrl+2 / Ctrl+3
-        for seq, key in (("Ctrl+1", "map_full"), ("Ctrl+2", "50_50"), ("Ctrl+3", "chart_full")):
+        # Keyboard shortcuts: Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4
+        for seq, key in (("Ctrl+1", "map_full"), ("Ctrl+2", "50_50"),
+                         ("Ctrl+3", "chart_full"), ("Ctrl+4", "side_by_side")):
             sc = QShortcut(QKeySequence(seq), self)
             sc.activated.connect(lambda k=key: self._apply_preset(k))
 
@@ -528,6 +947,7 @@ class ViewerTab(QWidget):
             gribs=non_windy,
             routes=list(self.library_panel.library.routes),
             windy_files=windy,
+            bundles=list(self.library_panel.library.bundles),
         )
 
     def _refresh_from_selection(self) -> None:
@@ -535,11 +955,31 @@ class ViewerTab(QWidget):
         self._selection.weather = weather
         self._selection.waves_currents = waves
         self._selection.route = route
+        # Plain-route departure handling: silently apply a remembered value;
+        # otherwise prompt the user (once per session per route).
+        if route is not None and _is_plain_route(route):
+            new_route = self._apply_remembered_or_prompt_departure(route)
+            if new_route is not None and new_route is not route:
+                route = new_route
+                self._selection.route = route
+        # Re-apply the speed model BEFORE building the chart payload — the
+        # chart times depend on whatever simulation produces.
+        if route is not None and _is_plain_route(route):
+            self._reapply_speed_model()
+            # _reapply_speed_model may have replaced the registered route via
+            # set_route(); refresh our local reference to the latest version.
+            new_routes = {r.path: r for r in self.library_panel.library.routes}
+            if route.path in new_routes:
+                route = new_routes[route.path]
+                self._selection.route = route
         if route is not None:
             mid = route.departure + (route.eta - route.departure) / 2
             self._selection.playhead_time = mid
             latlngs = [(wp.lat, wp.lon) for wp in route.waypoints]
             self.viewer_map.set_route(latlngs)
+            self.viewer_map.set_passage_markers(
+                _passage_markers(route, max_gap_h=6.0)
+            )
 
         self._refresh_instruments()
 
@@ -579,12 +1019,21 @@ class ViewerTab(QWidget):
                 self._cached_points = payload["points"]
             else:
                 self._cached_points = []
-            # Map raster overlays disabled while diagnosing the eccodes crash.
-            # Chart is the primary surface; route polyline + boat marker still
-            # render via Leaflet directly. Re-enable once the crash root cause
-            # is found.
-            log.info("refresh: skipping map overlays (debug)")
-            self.viewer_map.clear_all_overlays()
+            # Render map raster overlays at the chart's mid-time. Wrapped in
+            # a try/except because matplotlib + cfgrib has historically
+            # surfaced eccodes thread-state issues here; on failure we fall
+            # back to a clean map rather than crashing the refresh.
+            try:
+                overlays = _build_map_overlays(weather, self._tmpdir)
+                self.viewer_map.clear_all_overlays()
+                for layer_name, file_uri, south, west, north, east in overlays:
+                    self.viewer_map.set_overlay(
+                        layer_name, file_uri, south, west, north, east,
+                    )
+                log.info("refresh: rendered %d map overlays", len(overlays))
+            except Exception as e:
+                log.warning("map overlay render failed: %s", e)
+                self.viewer_map.clear_all_overlays()
         finally:
             QApplication.restoreOverrideCursor()
         log.info("refresh: done")
@@ -604,51 +1053,564 @@ class ViewerTab(QWidget):
         self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
 
     def _fetch_windy(self) -> None:
-        """Fetch Windy ECMWF point-forecasts for the currently selected route.
-        Runs synchronously with a wait cursor (typical 50-waypoint route ~13s)."""
-        import os
-        from datetime import UTC
-        from datetime import datetime as _dt
-
-        from ...sources.windy_point import fetch_route_forecast, write_route_forecast_nc
-        from ...sources.windy_session import WindySession
+        """Spawn a background QThread that fetches Windy ECMWF point-forecasts
+        for the selected route via Camoufox + httpx, parses the response, and
+        writes a NetCDF under <route_dir>/_windy_cache/. Progress is reported
+        on the status bar; the new file is auto-registered with the library
+        on completion so the Long-range dropdown picks it up."""
+        from PySide6.QtWidgets import QMessageBox
 
         sel = self._selection
         if sel.route is None:
             log.warning("Windy fetch requested with no route selected")
             return
 
-        user = os.environ.get("WINDY_USER")
-        pwd = os.environ.get("WINDY_PASS")
-        if not user or not pwd:
-            log.error("WINDY_USER / WINDY_PASS env vars not set; cannot fetch")
+        import os
+        if not (os.environ.get("WINDY_USER") and os.environ.get("WINDY_PASS")):
+            QMessageBox.warning(
+                self, "Windy credentials not set",
+                "Set WINDY_USER and WINDY_PASS environment variables to your "
+                "Windy Premium login, then try again.",
+            )
             return
 
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            run = _dt.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-            waypoints = [(wp.lat, wp.lon) for wp in sel.route.waypoints]
-            with WindySession(username=user, password=pwd, headless=True) as sess:
-                sess.ensure_logged_in()
-                results = fetch_route_forecast(
-                    session=sess, waypoints=waypoints, run=run,
-                )
-
-            cache_dir = sel.route.path.parent / "_windy_cache"
-            run_tag = run.strftime("%Y%m%dT%H%MZ")
-            stem = sel.route.path.stem
-            out_path = cache_dir / f"{stem}_{run_tag}_ecmwf.nc"
-            write_route_forecast_nc(
-                out_path, waypoint_forecasts=results, run=run,
-                model_label="ecmwf-ens",
+        if getattr(self, "_windy_thread", None) is not None and self._windy_thread.isRunning():
+            QMessageBox.information(
+                self, "Windy fetch in progress",
+                "A Windy fetch is already running. Wait for it to complete.",
             )
-            log.info("Windy fetch wrote %s", out_path)
+            return
 
-            # Re-register through the Library so the new file appears in the
-            # long-range dropdown.
-            self.library_panel.library.add_file(out_path)
-        finally:
-            QApplication.restoreOverrideCursor()
+        self._windy_thread = _WindyFetchThread(sel.route.path, parent=self)
+        self._windy_thread.progress.connect(self._on_windy_progress)
+        self._windy_thread.finished_with_paths.connect(self._on_windy_finished)
+        self._windy_thread.failed.connect(self._on_windy_failed)
+        self._windy_thread.start()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        log.info("Windy fetch: thread started for route=%s", sel.route.path.name)
+
+    def _on_windy_progress(self, stage: str, message: str) -> None:
+        log.info("Windy fetch [%s]: %s", stage, message)
+
+    def _on_windy_finished(self, nc_paths: list) -> None:
+        QApplication.restoreOverrideCursor()
+        wind_path = wave_path = None
+        for s in nc_paths:
+            p = Path(s)
+            log.info("Windy fetch wrote %s — registering with library", p)
+            self.library_panel.library.add_file(p)
+            if p.name.endswith(".waves.nc"):
+                wave_path = p
+            else:
+                wind_path = p
+
+        # If the route is "plain" (Windy export with no embedded wind data),
+        # forward-simulate it now using the freshly-fetched Windy wind NC +
+        # the project's default Outremer polar — gives realistic per-waypoint
+        # timestamps and baked TWS/TWD/TWA so the chart shows real numbers.
+        sel_route = self._selection.route
+        if (sel_route is not None and wind_path is not None
+                and _is_plain_route(sel_route)):
+            try:
+                from ...viewer.polar_sim import (
+                    simulate_plain_route, load_combined_polar,
+                )
+                polar = load_combined_polar()
+                refined = simulate_plain_route(sel_route, wind_path, polar)
+                self.library_panel.library.set_route(sel_route.path, refined)
+                log.info("polar-simulated plain route %s: ETA shifted %s -> %s",
+                         sel_route.path.name, sel_route.eta, refined.eta)
+            except Exception as e:
+                log.exception("polar simulation failed: %s", e)
+
+        # Auto-select both new files in their respective dropdowns so the
+        # chart extends without the user having to find and click them.
+        self._repopulate_choosers()
+
+        def _select_in(combo, target_path: Path | None) -> None:
+            if target_path is None:
+                return
+            target = str(target_path)
+            for i in range(combo.count()):
+                item = combo.itemData(i)
+                if item is not None and hasattr(item, "path") and str(item.path) == target:
+                    combo.setCurrentIndex(i)
+                    return
+
+        _select_in(self.chooser_row.windy_combo, wind_path)
+        _select_in(self.chooser_row.waves_combo, wave_path)
+
+    def _on_windy_failed(self, error: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        QApplication.restoreOverrideCursor()
+        log.error("Windy fetch failed: %s", error)
+        QMessageBox.warning(self, "Windy fetch failed", error)
+
+    # ------------------------------------------------------------------
+    # Phase A — passage download (GFS atm + GFS wave + CMEMS currents)
+    # ------------------------------------------------------------------
+
+    def _download_passage(self) -> None:
+        """Spawn a background thread that downloads weather + wave + current
+        GRIBs for the currently-selected route. Progress dialog is modeless
+        so the viewer stays usable; on completion the new files auto-load
+        into the library."""
+        from PySide6.QtWidgets import QMessageBox
+
+        sel = self._selection
+        if sel.route is None:
+            QMessageBox.warning(self, "Download for passage",
+                                "Pick a route first.")
+            return
+        if getattr(self, "_dl_thread", None) is not None and self._dl_thread.isRunning():
+            QMessageBox.information(
+                self, "Download for passage",
+                "A passage download is already in progress.",
+            )
+            return
+
+        out_root = sel.route.path.parent / "_downloads"
+        out_root.mkdir(parents=True, exist_ok=True)
+        self._current_dl_root = out_root
+        self._current_bundle_dir: Path | None = None
+
+        self._dl_progress_dialog = self._make_download_progress_dialog()
+        self._dl_thread = _PassageDownloadThread(sel.route, out_root, parent=self)
+        self._dl_thread.progress.connect(self._on_dl_progress)
+        self._dl_thread.finished_with_paths.connect(self._on_dl_finished)
+        self._dl_thread.failed.connect(self._on_dl_failed)
+        self._dl_thread.start()
+        self._dl_progress_dialog.show()
+        log.info("passage download: thread started for route=%s", sel.route.path.name)
+
+    def _make_download_progress_dialog(self):
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtWidgets import (
+            QDialog, QLabel, QProgressBar, QPushButton, QVBoxLayout,
+        )
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Downloading passage data")
+        dlg.setModal(False)
+        dlg.setMinimumWidth(450)
+        layout = QVBoxLayout(dlg)
+        dlg._status = QLabel("Starting…")
+        layout.addWidget(dlg._status)
+        dlg._bar = QProgressBar()
+        dlg._bar.setRange(0, 0)  # indeterminate until first file_done
+        layout.addWidget(dlg._bar)
+        dlg._detail = QLabel("")
+        dlg._detail.setStyleSheet("color: #666;")
+        layout.addWidget(dlg._detail)
+        # Close button — user can dismiss the dialog while download continues.
+        btn = QPushButton("Hide")
+        btn.clicked.connect(dlg.hide)
+        layout.addWidget(btn)
+        return dlg
+
+    def _on_dl_progress(self, event: str, info: dict) -> None:
+        dlg = getattr(self, "_dl_progress_dialog", None)
+        if dlg is None:
+            return
+        if event == "bbox":
+            log.info("download bbox: N%.1f S%.1f E%.1f W%.1f",
+                     info["north"], info["south"], info["east"], info["west"])
+        elif event == "bundle_dir":
+            self._current_bundle_dir = Path(info["path"])
+            log.info("download bundle dir: %s", info["path"])
+        elif event == "source_started":
+            dlg._status.setText(f"Starting: {info['label']}")
+            dlg._bar.setRange(0, 0)
+        elif event == "file_done":
+            total = info.get("total") or 1
+            dlg._bar.setRange(0, total)
+            dlg._bar.setValue(info["completed"])
+            dlg._status.setText(
+                f"{info['label']}: {info['completed']}/{total}"
+            )
+            dlg._detail.setText(info.get("filename") or "")
+        elif event == "source_done":
+            log.info("source done: %s (%d/%d ok)",
+                     info["label"], info.get("ok", 0), info.get("total", 0))
+        elif event == "source_error":
+            log.warning("source error %s: %s", info["label"], info.get("error"))
+            dlg._status.setText(f"Error in {info['label']}: {info['error']}")
+
+    def _on_dl_finished(self, paths: list) -> None:
+        dlg = getattr(self, "_dl_progress_dialog", None)
+        if dlg is not None:
+            dlg._status.setText(f"Downloaded {len(paths)} files. Loading…")
+            dlg._bar.setRange(0, 1)
+            dlg._bar.setValue(1)
+        log.info("passage download finished: %d files", len(paths))
+        # Register the bundle as a single unit (the manifest groups all files
+        # by source). Previously we add_file()'d every individual GRIB which
+        # produced a 300-entry dropdown — now the user picks one bundle and
+        # the chooser_row filters everything else by it.
+        new_bundle_id: str | None = None
+        bundle_dir = getattr(self, "_current_bundle_dir", None)
+        if bundle_dir is not None and (bundle_dir / "bundle.json").exists():
+            bundle = self.library_panel.library.add_bundle(bundle_dir)
+            if bundle is not None:
+                new_bundle_id = bundle.id
+        else:
+            # Manifest missing — fall back to scanning the whole download root
+            # so anything that did land is at least visible.
+            dl_root = getattr(self, "_current_dl_root", None)
+            if dl_root is not None:
+                self.library_panel.library.scan_for_bundles(dl_root)
+        # Auto-select the newly-arrived bundle so the user sees their fresh
+        # download, not a "(none)" + 300-file mess.
+        if new_bundle_id:
+            for i in range(self.chooser_row.bundle_combo.count()):
+                d = self.chooser_row.bundle_combo.itemData(i)
+                if d is not None and getattr(d, "id", None) == new_bundle_id:
+                    self.chooser_row.bundle_combo.setCurrentIndex(i)
+                    break
+        self._repopulate_choosers()
+        if dlg is not None:
+            dlg.accept()
+
+    def _on_bundle_changed(self) -> None:
+        # Refilter the weather/waves/route combos against the newly-selected
+        # bundle. A bundle change may also clear the active selection because
+        # the prior selection isn't in the new bundle's file list.
+        self._repopulate_choosers()
+        self._refresh_from_selection()
+
+    def _on_dl_failed(self, error: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        dlg = getattr(self, "_dl_progress_dialog", None)
+        if dlg is not None:
+            dlg.reject()
+        log.error("passage download failed: %s", error)
+        QMessageBox.warning(self, "Download failed", error)
+
+    # ------------------------------------------------------------------
+    # Departure handling for plain routes
+    # ------------------------------------------------------------------
+
+    def _apply_remembered_or_prompt_departure(self, route):
+        """Silently apply a remembered departure if one exists; otherwise
+        prompt the user once per session per route. Returns the
+        (possibly re-anchored) route, or the original on no change."""
+        from datetime import datetime as _dt
+        from datetime import timedelta as _td
+
+        remembered_iso = self._cfg.route_departures.get(str(route.path))
+        if remembered_iso:
+            try:
+                dep = _dt.fromisoformat(remembered_iso)
+                if dep.tzinfo is None:
+                    dep = dep.replace(tzinfo=UTC)
+            except Exception:
+                dep = None
+            # Only re-anchor if the route's current departure differs from
+            # the remembered one (so we don't redo work on every refresh).
+            if dep is not None and dep != route.departure:
+                return self._reanchor_route(route, dep)
+            if dep is not None:
+                return route
+
+        # No remembered value — prompt at most once per route per session.
+        if not hasattr(self, "_prompted_route_paths"):
+            self._prompted_route_paths: set[str] = set()
+        path_key = str(route.path)
+        if path_key in self._prompted_route_paths:
+            return route
+        self._prompted_route_paths.add(path_key)
+
+        default = (_dt.now(tz=UTC) + _td(days=1)).replace(
+            hour=0, minute=0, second=0, microsecond=0)
+        chosen = self._prompt_departure(route, prefill=default)
+        if chosen is None:
+            return route
+        self._remember_departure(route.path, chosen)
+        return self._reanchor_route(route, chosen)
+
+    def _prompt_departure(self, route, *, prefill):
+        """Show a UTC date+time picker. Returns the chosen datetime or None
+        on cancel."""
+        from PySide6.QtCore import QDateTime, Qt as _Qt
+        from PySide6.QtWidgets import (
+            QDateTimeEdit, QDialog, QDialogButtonBox, QLabel, QVBoxLayout,
+        )
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Set Departure (UTC)")
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel(
+            f"Route: {route.path.name}\nPick the departure date+time (UTC):"
+        ))
+        edit = QDateTimeEdit(QDateTime.fromString(
+            prefill.strftime("%Y-%m-%dT%H:%M:00"), _Qt.DateFormat.ISODate))
+        edit.setDisplayFormat("yyyy-MM-dd HH:mm 'UTC'")
+        edit.setCalendarPopup(True)
+        layout.addWidget(edit)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                               | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        layout.addWidget(bb)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return edit.dateTime().toPython().replace(tzinfo=UTC)
+
+    def _reanchor_route(self, route, departure):
+        """Re-parse the GPX with the chosen departure + re-densify, register
+        the result. Returns the new route. Errors fall back to the original."""
+        from ...viewer.gpx_io import densify_route, parse_route
+        try:
+            raw = parse_route(route.path, departure=departure)
+            refined = densify_route(raw, max_leg_nm=30.0)
+        except Exception as e:
+            log.warning("re-anchor route failed: %s", e)
+            return route
+        self.library_panel.library.set_route(route.path, refined)
+        log.info("route %s re-anchored to %s", route.path.name, departure)
+        return refined
+
+    def _remember_departure(self, path, dep) -> None:
+        self._cfg.route_departures[str(path)] = dep.isoformat()
+        try:
+            config.save(self._cfg)
+        except OSError as e:
+            log.warning("config.save failed: %s", e)
+
+    # ------------------------------------------------------------------
+    # Speed model — drives plain-route timing (polar-with-wind / fixed kt)
+    # ------------------------------------------------------------------
+
+    def _on_speed_mode_change(self) -> None:
+        mode = self._speed_mode_combo.currentData()
+        self._speed_mode = mode
+        self._fixed_speed_spin.setEnabled(mode == "fixed")
+        self._motor_min_spin.setEnabled(mode == "polar")
+        self._motor_speed_spin.setEnabled(mode == "polar")
+        self._reapply_speed_model()
+
+    def _on_fixed_speed_change(self) -> None:
+        self._fixed_speed_kt = float(self._fixed_speed_spin.value())
+        if self._speed_mode == "fixed":
+            self._reapply_speed_model()
+
+    def _reapply_speed_model(self) -> None:
+        """Re-time the currently-selected plain route using the chosen speed
+        model. Called on any input change (departure, speed mode, fixed
+        value, weather selection)."""
+        sel = self._selection
+        if sel.route is None or not _is_plain_route(sel.route):
+            return  # PW routes have file-encoded times; no recompute needed.
+        try:
+            if self._speed_mode == "fixed":
+                from ...viewer.polar_sim import simulate_with_fixed_speed
+                refined = simulate_with_fixed_speed(sel.route, self._fixed_speed_kt)
+                log.info("plain route timed with fixed %s kt: ETA=%s",
+                         self._fixed_speed_kt, refined.eta)
+            else:
+                # Polar mode — pick the best wind source: prefer the Long-range
+                # Windy NC (covers more time), fall back to the weather GRIB.
+                from ...viewer.polar_sim import (
+                    MotorConfig, simulate_with_polar, load_combined_polar,
+                    windy_wind_sampler, grib_wind_sampler,
+                )
+                windy_file = self.chooser_row.selected_windy()
+                if windy_file is not None:
+                    sampler = windy_wind_sampler(windy_file.path)
+                    src_label = f"Windy NC ({windy_file.label})"
+                elif sel.weather is not None:
+                    sampler = grib_wind_sampler(sel.weather)
+                    src_label = f"GRIB ({sel.weather.label})"
+                else:
+                    log.info("polar speed model: no wind source — leaving route at synthesized times")
+                    return
+                motor_cfg = MotorConfig(
+                    min_sail_kt=float(self._motor_min_spin.value()),
+                    motor_kt=float(self._motor_speed_spin.value()),
+                )
+                refined = simulate_with_polar(
+                    sel.route, sampler, load_combined_polar(), motor=motor_cfg,
+                )
+                log.info(
+                    "plain route timed with Outremer polar (wind from %s, "
+                    "motor < %.1f kt @ %.1f kt): ETA=%s",
+                    src_label, motor_cfg.min_sail_kt, motor_cfg.motor_kt,
+                    refined.eta,
+                )
+        except Exception as e:
+            log.exception("re-apply speed model failed: %s", e)
+            return
+        self.library_panel.library.set_route(sel.route.path, refined)
+
+    # ------------------------------------------------------------------
+    # Plain-route departure-time picker
+    # ------------------------------------------------------------------
+
+    def _set_departure(self) -> None:
+        """Open a date+time dialog and re-anchor the currently-selected
+        plain route's timestamps. No-op for PredictWind routes (their times
+        come from the file itself)."""
+        from PySide6.QtCore import QDateTime, Qt as _Qt
+        from PySide6.QtWidgets import (
+            QDateTimeEdit, QDialog, QDialogButtonBox, QLabel, QMessageBox,
+            QVBoxLayout,
+        )
+
+        sel = self._selection
+        if sel.route is None:
+            QMessageBox.information(self, "Set Departure", "Pick a route first.")
+            return
+        if not _is_plain_route(sel.route):
+            QMessageBox.information(
+                self, "Set Departure",
+                "This route is in PredictWind format — its departure time is "
+                "encoded per-waypoint in the file and can't be overridden.",
+            )
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Set Departure (UTC)")
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel(
+            f"Route: {sel.route.path.name}\n"
+            f"Pick the departure date+time (UTC):"
+        ))
+        edit = QDateTimeEdit(QDateTime.fromString(
+            sel.route.departure.strftime("%Y-%m-%dT%H:%M:00"), _Qt.DateFormat.ISODate))
+        edit.setDisplayFormat("yyyy-MM-dd HH:mm 'UTC'")
+        edit.setCalendarPopup(True)
+        layout.addWidget(edit)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                               | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        layout.addWidget(bb)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_dep = edit.dateTime().toPython().replace(tzinfo=UTC)
+        log.info("set_departure: %s -> %s", sel.route.departure, new_dep)
+
+        try:
+            self._reanchor_route(sel.route, new_dep)
+        except Exception as e:
+            QMessageBox.warning(self, "Set Departure", f"Re-parse failed: {e}")
+            return
+        self._remember_departure(sel.route.path, new_dep)
+        # Force a full chart refresh — set_route fires library_changed which
+        # only re-populates the choosers, NOT the chart payload. Drive a
+        # selection_changed cycle by calling the refresh handler directly.
+        self._refresh_from_selection()
+
+    # ------------------------------------------------------------------
+    # Passage save/open — bundles current selection state under a name
+    # ------------------------------------------------------------------
+
+    def _save_passage(self) -> None:
+        """Capture the current chooser selections + splitter preset and save
+        as a named Passage. Existing passage with the same name is overwritten."""
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from ...viewer.passages import Passage, save_passage
+
+        sel = self._selection
+        if sel.route is None:
+            QMessageBox.warning(self, "Save Passage",
+                                "Pick a route first — passages must reference one.")
+            return
+
+        default_name = sel.route.path.stem
+        name, ok = QInputDialog.getText(self, "Save Passage",
+                                         "Name for this passage:", text=default_name)
+        if not ok or not name.strip():
+            return
+        try:
+            windy_file = self.chooser_row.selected_windy()
+            p = Passage(
+                name=name.strip(),
+                route=str(sel.route.path),
+                weather=str(sel.weather.path) if sel.weather is not None else None,
+                waves=(str(sel.waves_currents.path)
+                       if sel.waves_currents is not None else None),
+                windy_long_range=(str(windy_file.path) if windy_file is not None else None),
+                splitter_preset=self._splitter_preset,
+            )
+            out = save_passage(p)
+        except Exception as e:
+            log.exception("save_passage failed")
+            QMessageBox.warning(self, "Save Passage", f"Failed to save: {e}")
+            return
+        log.info("saved passage %r to %s", name, out)
+        QMessageBox.information(self, "Save Passage",
+                                f"Saved as “{name}”.")
+
+    def _open_passage(self) -> None:
+        """Pick a saved Passage and apply its selections to the chooser +
+        splitter. Files that no longer exist are skipped with a warning."""
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from ...viewer.passages import list_passages, load_passage
+
+        passages = list_passages()
+        if not passages:
+            QMessageBox.information(self, "Open Passage",
+                                    "No saved passages yet. Use 💾 Save Passage.")
+            return
+
+        labels = [f"{p.name}   ({p.updated[:19].replace('T', ' ')})" for p in passages]
+        choice, ok = QInputDialog.getItem(
+            self, "Open Passage", "Pick a passage:", labels, 0, False,
+        )
+        if not ok:
+            return
+        idx = labels.index(choice)
+        chosen_name = passages[idx].name
+        try:
+            p = load_passage(chosen_name)
+        except FileNotFoundError as e:
+            QMessageBox.warning(self, "Open Passage", str(e))
+            return
+
+        self._apply_passage(p)
+
+    def _apply_passage(self, p) -> None:
+        """Set chooser combos to match the Passage's referenced files. Files
+        not currently in the library get registered first."""
+        from PySide6.QtWidgets import QMessageBox
+
+        missing: list[str] = []
+        for path_str in (p.route, p.weather, p.waves, p.windy_long_range):
+            if not path_str:
+                continue
+            path = Path(path_str)
+            if not path.exists():
+                missing.append(path_str)
+                continue
+            self.library_panel.library.add_file(path)
+        if missing:
+            QMessageBox.warning(self, "Open Passage",
+                                "These files no longer exist and were skipped:\n\n"
+                                + "\n".join(missing))
+
+        # Refresh chooser combos with the latest library state.
+        self._repopulate_choosers()
+
+        def _select_by_path(combo, path_str: str | None) -> None:
+            if not path_str:
+                return
+            target = str(Path(path_str))
+            for i in range(combo.count()):
+                item = combo.itemData(i)
+                if item is not None and hasattr(item, "path") and str(item.path) == target:
+                    combo.setCurrentIndex(i)
+                    return
+
+        _select_by_path(self.chooser_row.route_combo, p.route)
+        _select_by_path(self.chooser_row.weather_combo, p.weather)
+        _select_by_path(self.chooser_row.waves_combo, p.waves)
+        _select_by_path(self.chooser_row.windy_combo, p.windy_long_range)
+
+        # Apply the splitter preset.
+        self._apply_preset(p.splitter_preset)
+        log.info("applied passage %r", p.name)
 
     def _on_chart_hover(self, ts_ms: int) -> None:
         """Hover handler — fast path, NO cfgrib calls per frame.
@@ -673,6 +1635,10 @@ class ViewerTab(QWidget):
         # but still move the playhead state.
         t = datetime.fromtimestamp(p["ts_ms"] / 1000, tz=UTC)
         self._selection.playhead_time = t
+        # Restart the debounced map-overlay refresh. The timer fires after
+        # 300 ms of no hover updates so we don't render once per scroll
+        # frame. (Re-renders are sync on the main thread — ~600 ms hang.)
+        self._overlay_refresh_timer.start()
         if not p.get("in_passage"):
             self.instrument_strip.clear()
             return
@@ -681,6 +1647,25 @@ class ViewerTab(QWidget):
         inst = self._instruments_from_cached_point(p)
         self.instrument_strip.update(inst)
         self.viewer_map.set_boat(lat=inst.pos[0], lon=inst.pos[1], cog_deg=inst.cog)
+
+    def _render_overlays_at_playhead(self) -> None:
+        """Re-render the four map raster layers at the chart's current
+        playhead time and push them to Leaflet. Called on a 300ms debounce
+        from _on_chart_hover so we don't render storm during scrubbing."""
+        weather = self._selection.weather
+        if weather is None:
+            return
+        t = self._selection.playhead_time
+        try:
+            overlays = _build_map_overlays(weather, self._tmpdir, t=t)
+        except Exception as e:
+            log.warning("playhead overlay render failed: %s", e)
+            return
+        self.viewer_map.clear_all_overlays()
+        for layer_name, file_uri, south, west, north, east in overlays:
+            self.viewer_map.set_overlay(
+                layer_name, file_uri, south, west, north, east,
+            )
 
     def _instruments_from_cached_point(self, p: dict) -> Instruments:
         """Build an Instruments record from a cached chart payload point."""
@@ -732,10 +1717,29 @@ class ViewerTab(QWidget):
         self._sidebar_toggle.setText("▶" if collapsed else "◀")
 
     def _apply_preset(self, preset: str) -> None:
-        """Snap the chart/map splitter to a named preset and persist."""
+        """Snap the chart/map splitter to a named preset and persist.
+
+        ``side_by_side`` swaps the splitter orientation to horizontal
+        (chart on the left, map on the right). The other presets stay on
+        the vertical (top/bottom) layout."""
+        from .splitter_presets import is_horizontal as _is_horizontal
         sp = self._chart_map_splitter
-        total = sum(sp.sizes()) or sp.height() or 1240
+        wanted_orient = (Qt.Orientation.Horizontal if _is_horizontal(preset)
+                          else Qt.Orientation.Vertical)
+        flipped = (sp.orientation() != wanted_orient)
+        if flipped:
+            sp.setOrientation(wanted_orient)
+        # Use the splitter's actual pixel extent along the new axis, not the
+        # cached sizes() — those are stale right after an orientation flip.
+        total = (sp.width() if wanted_orient == Qt.Orientation.Horizontal
+                  else sp.height())
+        if total <= 0:
+            total = sum(sp.sizes()) or 1240
         sp.setSizes(preset_sizes(preset, total=total))
+        # Leaflet sometimes blanks its tile canvas after a container-size
+        # change; invalidateSize() forces a re-render.
+        if flipped:
+            self.viewer_map.invalidate_size()
         self._splitter_preset = preset
         self._cfg.splitter_preset = preset
         try:

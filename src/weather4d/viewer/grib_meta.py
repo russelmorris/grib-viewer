@@ -102,6 +102,15 @@ def extract_grib_meta(path: Path) -> GribFile:
     files whose names don't follow the PredictWind convention.
     """
     name = path.name
+    # Windy point-forecast NetCDFs (written by sources.windy_direct) aren't
+    # GRIB-shaped — cfgrib chokes on them. Handle separately when the file
+    # extension is .nc and the dims match our writer's layout.
+    if path.suffix.lower() == ".nc":
+        try:
+            return _extract_windy_nc_meta(path)
+        except GribMetaError:
+            pass  # fall through to cfgrib for ECMWF Open Data NetCDFs etc.
+
     try:
         parsed = parse_predictwind_filename(name)
     except GribMetaError:
@@ -120,6 +129,84 @@ def extract_grib_meta(path: Path) -> GribFile:
         step_h=parsed.step_h,
         variables=variables,
     )
+
+
+def _extract_windy_nc_meta(path: Path) -> GribFile:
+    """Recognise a Windy point-forecast NetCDF (written by
+    ``weather4d.sources.windy_point.write_route_forecast_nc``). Looks for
+    dims ``(waypoint, time)`` plus the ``source`` attribute. Raises
+    ``GribMetaError`` if the file doesn't match — caller falls back."""
+    import xarray as xr
+
+    try:
+        ds = xr.open_dataset(path, engine="netcdf4")
+    except Exception as e:
+        raise GribMetaError(f"not a NetCDF: {e}")
+    try:
+        dims = set(ds.dims)
+        if "waypoint" not in dims or "time" not in dims:
+            raise GribMetaError("not a Windy point-forecast NetCDF (missing dims)")
+        source = str(ds.attrs.get("source", ""))
+        if "windy" not in source.lower():
+            raise GribMetaError("not a Windy point-forecast NetCDF (source attr)")
+        model = str(ds.attrs.get("model") or "ECMWF")
+        run_iso = str(ds.attrs.get("run") or "")
+        try:
+            run = datetime.strptime(run_iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except Exception:
+            run = datetime.now(UTC)
+        # Coverage: time horizon in hours (max - min)
+        times = ds["time"].values
+        if len(times) >= 2:
+            t0 = times[0].astype("datetime64[s]").astype(int)
+            tN = times[-1].astype("datetime64[s]").astype(int)
+            horizon_h = max(1, int((tN - t0) / 3600))
+        else:
+            horizon_h = 0
+        # bbox from waypoint coords
+        lats = ds["waypoint_lat"].values if "waypoint_lat" in ds.coords else None
+        lons = ds["waypoint_lon"].values if "waypoint_lon" in ds.coords else None
+        if lats is not None and lons is not None and len(lats) > 0:
+            bbox = BBox(north=float(lats.max()), south=float(lats.min()),
+                         east=float(lons.max()), west=float(lons.min()))
+        else:
+            bbox = BBox(north=0.0, south=0.0, east=0.0, west=0.0)
+        # Variables: derive from data_vars present
+        var_set: set[Variable] = set()
+        if "u10" in ds.data_vars:
+            var_set.add(Variable.WIND10M_U)
+        if "v10" in ds.data_vars:
+            var_set.add(Variable.WIND10M_V)
+        if "i10fg" in ds.data_vars:
+            var_set.add(Variable.GUST10M)
+        if "prate" in ds.data_vars:
+            var_set.add(Variable.PRECIP)
+        # Waves NCs — written by windy_direct with model_segment="waves" — get
+        # classified as kind="waves" so the viewer's Waves dropdown picks them
+        # up (and the wind dropdown ignores them). Note: the waves API
+        # response ALSO includes u10/v10, so we can't gate "waves" on the
+        # absence of wind vars. Detect by the presence of swh OR by the
+        # filename pattern weather4d uses (`*.waves.nc`).
+        has_waves = ("swh" in ds.data_vars or "mwd" in ds.data_vars
+                     or "mwp" in ds.data_vars)
+        if has_waves:
+            var_set.add(Variable.HS)
+            if "mwd" in ds.data_vars:
+                var_set.add(Variable.MWD)
+            if "mwp" in ds.data_vars:
+                var_set.add(Variable.MWP)
+        kind: GribKind = "waves" if has_waves else "weather"
+        # Tag wave files as ECMWF-WAM in the label so they're distinguishable.
+        label_model = "ECMWF-WAM" if kind == "waves" else f"{model} (Windy)"
+        return GribFile(
+            path=path,
+            label=f"{label_model} {run.strftime('%d %b %H:%M')}Z",
+            model=model, kind=kind, run=run, bbox=bbox,
+            horizon_h=horizon_h, step_h=3,
+            variables=frozenset(var_set),
+        )
+    finally:
+        ds.close()
 
 
 def _build_label(model: str, run: datetime) -> str:

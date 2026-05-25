@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
@@ -27,9 +27,20 @@ class GpxParseError(ValueError):
     """Raised when a GPX file cannot be parsed into a route."""
 
 
-def parse_route(path: Path) -> RouteFile:
-    """Parse a GPX file into a RouteFile. Expects PredictWind's structure:
-    one <rte> element with <rtept>s whose <name> encodes time + wind data."""
+def parse_route(path: Path, *, departure: datetime | None = None) -> RouteFile:
+    """Parse a GPX file into a RouteFile.
+
+    Two paths:
+      1. PredictWind format — <rtept>s whose <name> encodes date/time + wind
+         data ("20260508-0151-TWS12.0-TWD212-TWA5S-Pres1017"). Used when the
+         first waypoint matches that pattern. ``departure`` is ignored
+         (PW timestamps come from the file itself).
+      2. Plain GPX (e.g. exported from Windy) — bare <rtept>s with just
+         lat/lon. Synthesises timestamps using a default boat speed
+         (``DEFAULT_BSP_KT``) along the route's great-circle distance, COG
+         from successive bearings, and zero wind data. ``departure`` (UTC)
+         overrides the default "next whole hour" anchor when provided.
+    """
     with path.open(encoding="utf-8") as f:
         gpx = gpxpy.parse(f)
     if not gpx.routes:
@@ -38,8 +49,15 @@ def parse_route(path: Path) -> RouteFile:
     if not rte.points:
         raise GpxParseError(f"Route in {path.name} has no points")
 
-    waypoints = tuple(_parse_point(p, path.name) for p in rte.points)
-    source_model = (rte.source or rte.name or "unknown").strip()
+    # Branch on the first waypoint's name shape.
+    first_name = rte.points[0].name or ""
+    if _NAME_RE.match(first_name):
+        waypoints = tuple(_parse_point(p, path.name) for p in rte.points)
+        source_model = (rte.source or rte.name or "unknown").strip()
+    else:
+        waypoints = _parse_plain_route(rte.points, path.name, departure=departure)
+        source_model = "Windy" if "windy" in (rte.name or "").lower() else "Plain"
+
     label = _build_label(path, source_model, waypoints[0].time)
     total_nm = _total_great_circle_nm(waypoints)
     return RouteFile(
@@ -51,6 +69,64 @@ def parse_route(path: Path) -> RouteFile:
         total_nm=total_nm,
         waypoints=waypoints,
     )
+
+
+# Default cruising speed for plain-GPX routes that don't carry timestamps.
+# Used to synthesise per-waypoint times from cumulative great-circle distance.
+DEFAULT_BSP_KT = 6.0
+
+
+def _parse_plain_route(points, source_filename: str, *,
+                        departure: datetime | None = None) -> tuple[Waypoint, ...]:
+    """Synthesise Waypoint timestamps for a route whose <rtept>s carry only
+    lat/lon. ``departure`` (UTC) is the anchor; if None defaults to the next
+    whole hour. Advances at ``DEFAULT_BSP_KT``, COG computed leg-by-leg."""
+    if len(points) < 2:
+        raise GpxParseError(
+            f"Plain GPX in {source_filename} has fewer than 2 waypoints"
+        )
+
+    if departure is None:
+        # Round up to the next whole hour (aligns with model timesteps).
+        now = datetime.now(tz=UTC).replace(minute=0, second=0, microsecond=0)
+        departure = now + timedelta(hours=1)
+    elif departure.tzinfo is None:
+        departure = departure.replace(tzinfo=UTC)
+
+    waypoints: list[Waypoint] = []
+    accum_t = departure
+    for i, p in enumerate(points):
+        if i == 0:
+            cog = _bearing_deg(points[0].latitude, points[0].longitude,
+                                points[1].latitude, points[1].longitude)
+        else:
+            prev = points[i - 1]
+            leg_nm = _great_circle_nm(prev.latitude, prev.longitude,
+                                       p.latitude, p.longitude)
+            leg_h = leg_nm / DEFAULT_BSP_KT
+            accum_t = accum_t + timedelta(hours=leg_h)
+            cog = _bearing_deg(prev.latitude, prev.longitude,
+                                p.latitude, p.longitude)
+        waypoints.append(Waypoint(
+            lat=p.latitude, lon=p.longitude,
+            time=accum_t,
+            cog_deg=float(round(cog)),
+            twd_deg=0.0,
+            tws_kt_baked=0.0,
+            twa_baked="0S",
+            pres_hpa_baked=0.0,
+        ))
+    return tuple(waypoints)
+
+
+def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Initial great-circle bearing from (lat1,lon1) to (lat2,lon2), 0..360."""
+    from math import atan2, degrees
+    phi1 = radians(lat1); phi2 = radians(lat2)
+    dlon = radians(lon2 - lon1)
+    y = sin(dlon) * cos(phi2)
+    x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dlon)
+    return (degrees(atan2(y, x)) + 360.0) % 360.0
 
 
 def _parse_point(p, source_filename: str) -> Waypoint:

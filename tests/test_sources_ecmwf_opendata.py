@@ -25,7 +25,8 @@ def test_list_files_marks_post_slice(tmp_path: Path) -> None:
 
 def test_horizon_clamped() -> None:
     src = EcmwfOpenData()
-    assert src.max_horizon_h == 144
+    # ECMWF Open Data HRES IFS publishes out to 240h (10 days).
+    assert src.max_horizon_h == 240
 
 
 def test_unsupported_var(tmp_path: Path) -> None:

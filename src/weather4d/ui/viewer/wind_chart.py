@@ -46,8 +46,13 @@ class WindChart(QWebEngineView):
         html_path = Path(__file__).parent / "wind_chart.html"
         self.setUrl(QUrl.fromLocalFile(str(html_path)))
         self._pending_payload: dict | None = None
-        # If set_data is called before the page finishes loading, we hold
-        # the payload and emit on loadFinished.
+        # url() returns the assigned URL the moment setUrl() is called, so we
+        # can't use it to know whether the page is *loaded*. Track that with
+        # an explicit flag set on loadFinished — otherwise an early set_data()
+        # call (e.g. under slow page loads on RDP) emits dataReady before the
+        # JS-side QWebChannel handshake has registered a listener and the
+        # payload is silently dropped.
+        self._loaded = False
         self.loadFinished.connect(self._on_load_finished)
 
     def set_data(self, payload: dict) -> None:
@@ -69,6 +74,7 @@ class WindChart(QWebEngineView):
                     "pres": int,   // hPa
                     "brg": int,    // COG deg
                     "sog": float | None,
+                    "motoring": bool,  // leg arriving here was motored
                     "leg_nm": float,
                     "cum_nm": float,
                     "in_passage": bool
@@ -77,12 +83,14 @@ class WindChart(QWebEngineView):
         }
         """
         self._pending_payload = payload
-        # If page already loaded, emit now; otherwise wait for loadFinished.
-        if not self.page().url().isEmpty():
+        if self._loaded:
             self._emit()
 
     def _on_load_finished(self, ok: bool) -> None:
-        if ok and self._pending_payload is not None:
+        if not ok:
+            return
+        self._loaded = True
+        if self._pending_payload is not None:
             self._emit()
 
     def _emit(self) -> None:

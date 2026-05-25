@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -45,7 +46,75 @@ class Library:
     def __init__(self) -> None:
         self._gribs: dict[Path, GribFile] = {}
         self._routes: dict[Path, RouteFile] = {}
+        self._bundles: dict[str, Bundle] = {}  # keyed by bundle.id
         self._listeners: list[_OnChange] = []
+
+    @property
+    def bundles(self) -> tuple[Bundle, ...]:
+        # Newest first by created timestamp.
+        return tuple(sorted(self._bundles.values(),
+                             key=lambda b: b.created, reverse=True))
+
+    def add_bundle(self, bundle_dir: Path) -> Bundle | None:
+        """Read ``bundle_dir/bundle.json`` and register the bundle. Returns
+        the Bundle on success, None if the manifest is missing/corrupt."""
+        manifest_path = bundle_dir / "bundle.json"
+        if not manifest_path.exists():
+            return None
+        try:
+            import json
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        weather: list[Path] = []
+        waves: list[Path] = []
+        currents: list[Path] = []
+        for src in data.get("sources") or []:
+            label = (src.get("label") or "").lower()
+            for f in src.get("files") or []:
+                p = Path(f)
+                if not p.exists():
+                    continue
+                if "current" in label or "cmems" in label:
+                    currents.append(p)
+                elif "wave" in label:
+                    waves.append(p)
+                else:
+                    weather.append(p)
+        bundle = Bundle(
+            id=data.get("bundle_id") or bundle_dir.name,
+            dir=bundle_dir,
+            label=(f"{Path(data.get('route_path') or '').stem} — "
+                   f"{(data.get('created') or '')[:16].replace('T', ' ')}"),
+            created=data.get("created") or "",
+            route_path=data.get("route_path") or "",
+            weather_files=tuple(weather),
+            wave_files=tuple(waves),
+            current_files=tuple(currents),
+        )
+        self._bundles[bundle.id] = bundle
+        # Also register every file individually so chart code that resolves
+        # by Path still finds them. The new bundle dropdown filters them
+        # logically; the underlying GribFile records still need to exist.
+        for p in bundle.all_files:
+            try:
+                self._gribs[p] = extract_grib_meta(p)
+            except Exception:
+                continue
+        self._notify()
+        return bundle
+
+    def scan_for_bundles(self, downloads_root: Path) -> int:
+        """Scan ``downloads_root`` for ``<bundle_id>/bundle.json`` manifests
+        and register each as a Bundle. Returns the number registered."""
+        if not downloads_root.exists():
+            return 0
+        n = 0
+        for entry in downloads_root.iterdir():
+            if entry.is_dir() and (entry / "bundle.json").exists():
+                if self.add_bundle(entry) is not None:
+                    n += 1
+        return n
 
     @property
     def gribs(self) -> tuple[GribFile, ...]:
@@ -60,7 +129,13 @@ class Library:
 
     def add_file(self, path: Path) -> Literal["grib", "route"] | None:
         """Add a single file. Returns kind on success, None if unsupported
-        (extension or content not recognised). Notifies listeners on success."""
+        (extension or content not recognised). Notifies listeners on success.
+
+        Broad ``Exception`` catch on the GRIB path because cfgrib raises a
+        long tail of error types (EOFError on truncated files, RuntimeError
+        on corrupt indices, etc.) — none of which should be allowed to
+        crash the viewer's library scan. A failed read = file is skipped
+        for the session; user can delete or re-download."""
         kind = _classify(path)
         if kind is None:
             return None
@@ -71,10 +146,19 @@ class Library:
                 from .gpx_io import densify_route
                 raw = parse_route(path)
                 self._routes[path] = densify_route(raw, max_leg_nm=30.0)
-        except (GribMetaError, GpxParseError):
+        except GpxParseError:
+            return None
+        except Exception:  # GribMetaError + cfgrib EOFError + ...
             return None
         self._notify()
         return kind
+
+    def set_route(self, path: Path, route: RouteFile) -> None:
+        """Replace the registered route at ``path`` with a custom RouteFile
+        (e.g. one whose timestamps have been refined by polar simulation).
+        Notifies listeners so dependent UI refreshes."""
+        self._routes[path] = route
+        self._notify()
 
     def remove_file(self, path: Path) -> bool:
         """Remove a file from the registry. Returns True if anything changed."""
@@ -134,7 +218,42 @@ def _classify(path: Path) -> Literal["grib", "route"] | None:
     return None
 
 
+_SKIP_DIRS = {"_downloads"}  # download cache — partial files may hang cfgrib
+
+
+@dataclass(frozen=True)
+class Bundle:
+    """One ⬇ Download invocation's outputs, grouped by source kind. Built
+    from the ``bundle.json`` manifest written by ``passage_download``."""
+
+    id: str                              # e.g. "20260506_0930_Brisbane_to_Fiji"
+    dir: Path                            # bundle root
+    label: str                           # shown in the dropdown
+    created: str                         # ISO datetime
+    route_path: str
+    weather_files: tuple[Path, ...] = ()  # GFS atm, ECMWF HRES atm, ECMWF ENS atm
+    wave_files: tuple[Path, ...] = ()     # GFS wave, ECMWF HRES wave, ECMWF ENS wave
+    current_files: tuple[Path, ...] = ()  # CMEMS uo/vo
+
+    @property
+    def all_files(self) -> tuple[Path, ...]:
+        return self.weather_files + self.wave_files + self.current_files
+
+
 def _walk_files(folder: Path) -> Iterable[Path]:
+    # Some Windows paths are reparse points (OneDrive cloud-only files,
+    # offline Documents redirections, etc.) where os.stat() raises
+    # WinError 4393. We skip them rather than letting one bad file kill
+    # the whole scan — and by extension, the viewer process.
+    # Also skip the download cache (`_downloads/`) — its contents are
+    # session-managed by the orchestrator, not user-curated, and may
+    # contain partial files mid-download.
     for p in folder.rglob("*"):
-        if p.is_file():
-            yield p
+        try:
+            # Skip any path that traverses through a known cache dir.
+            if any(part in _SKIP_DIRS for part in p.parts):
+                continue
+            if p.is_file():
+                yield p
+        except OSError:
+            continue

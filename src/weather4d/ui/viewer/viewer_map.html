@@ -54,6 +54,24 @@
       });
       boatMarker = L.marker([lat, lon], { icon }).addTo(map);
     };
+
+    // Static breadcrumbs along the route: smaller, semi-transparent boats
+    // pointing at the leg's COG, placed at every waypoint plus intermediates
+    // wherever a leg's time gap exceeds the max_gap_h policy.
+    let passageMarkers = [];
+    window.setPassageMarkers = (markers) => {
+      passageMarkers.forEach(m => map.removeLayer(m));
+      passageMarkers = [];
+      markers.forEach(([lat, lon, cog]) => {
+        const icon = L.divIcon({
+          className: 'passage-marker',
+          html: `<div style="transform: rotate(${cog}deg); font-size: 12px; color:#222; opacity:0.55;">▲</div>`,
+          iconSize: [12, 12], iconAnchor: [6, 6],
+        });
+        const m = L.marker([lat, lon], { icon, interactive: false }).addTo(map);
+        passageMarkers.push(m);
+      });
+    };
   </script>
 </body>
 </html>

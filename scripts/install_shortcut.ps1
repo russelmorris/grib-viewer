@@ -1,25 +1,31 @@
 # Creates Desktop + Start Menu shortcuts named "GRIB-Viewer" that launch
-# the weather4d app via the project venv.  Idempotent — re-running just
-# overwrites the existing shortcuts.
+# weather4d straight from source via the venv's pythonw.exe (no .bat, no
+# PyInstaller build — always runs the latest code in src\).
+# Idempotent — re-running just overwrites existing shortcuts.
 
-$shell    = New-Object -ComObject WScript.Shell
-$desktop  = [Environment]::GetFolderPath('Desktop')
+$repo    = 'C:\code\grib'
+$pythonw = Join-Path $repo '.venv\Scripts\pythonw.exe'
+
+if (-not (Test-Path $pythonw)) {
+    Write-Error "pythonw.exe not found at $pythonw -- rebuild the venv: uv venv --python C:/Python313/python.exe; uv pip install -e ."
+    exit 1
+}
+
+$shell     = New-Object -ComObject WScript.Shell
+$desktop   = [Environment]::GetFolderPath('Desktop')
 $startmenu = [Environment]::GetFolderPath('Programs')
-$pythonw  = 'C:\code\grib\.venv\Scripts\pythonw.exe'
-$python   = 'C:\code\grib\.venv\Scripts\python.exe'
-$workdir  = 'C:\code\grib'
-
-# Use pythonw.exe so no console window flashes; fall back to python.exe.
-$target = if (Test-Path $pythonw) { $pythonw } else { $python }
 
 foreach ($dir in @($desktop, $startmenu)) {
+    if (-not (Test-Path $dir)) { continue }
     $lnk = Join-Path $dir 'GRIB-Viewer.lnk'
+    if (Test-Path $lnk) { Remove-Item $lnk -Force }
     $sc = $shell.CreateShortcut($lnk)
-    $sc.TargetPath        = $target
-    $sc.Arguments         = '-m weather4d'
-    $sc.WorkingDirectory  = $workdir
-    $sc.IconLocation      = "$target,0"
-    $sc.Description       = 'weather4d - GRIB + GPX viewer'
+    # pythonw.exe = no console window; -m weather4d runs the package directly.
+    $sc.TargetPath       = $pythonw
+    $sc.Arguments        = '-m weather4d'
+    $sc.WorkingDirectory = $repo
+    $sc.IconLocation     = "$pythonw,0"
+    $sc.Description      = 'weather4d - GRIB + GPX viewer (source mode, latest code)'
     $sc.Save()
     Write-Output "Wrote: $lnk"
 }

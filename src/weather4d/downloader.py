@@ -108,6 +108,10 @@ class DownloadOrchestrator:
     async def _stream_to_partial(
         self, client: httpx.AsyncClient, spec: FileSpec, partial: Path
     ) -> FileResult:
+        # ECMWF Open Data byte-range fetch path: download N small ranges
+        # instead of the full file. Drops per-step bytes ~17×.
+        if spec.byte_ranges:
+            return await self._fetch_byte_ranges(client, spec, partial)
         target = spec.target
         existing = partial.stat().st_size if partial.exists() else 0
         headers = dict(spec.headers or {})
@@ -152,6 +156,53 @@ class DownloadOrchestrator:
         sha = _sha256(final)
         (final.parent / (final.name + ".sha256")).write_text(f"{sha}  {final.name}\n")
         return FileResult(spec, "ok", sha, None, final_path=final)
+
+    async def _fetch_byte_ranges(
+        self, client: httpx.AsyncClient, spec: FileSpec, partial: Path,
+    ) -> FileResult:
+        """Download just the GRIB messages identified by ``spec.byte_ranges``
+        and concatenate them in offset-order into a single multi-message
+        GRIB at ``spec.target``. Used for ECMWF Open Data where there is
+        no server-side bbox or var-subset endpoint."""
+        target = spec.target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Sort ranges by offset so the resulting file is monotonic — sequential
+        # cfgrib reads are slightly faster on a sorted file (fewer skips).
+        ranges = sorted(spec.byte_ranges, key=lambda r: r[0])
+        total_bytes = sum(length for _, length in ranges)
+
+        # Fetch each range separately (could be parallel but they share the
+        # same file URL so server-side throughput is the bottleneck either way).
+        written = 0
+        with partial.open("wb") as f:
+            for offset, length in ranges:
+                end = offset + length - 1
+                headers = {"Range": f"bytes={offset}-{end}"}
+                async with client.stream(
+                    "GET", spec.url, headers=headers,
+                    follow_redirects=True,
+                ) as resp:
+                    if resp.status_code == 404:
+                        raise _Pending(f"404 {spec.url} byte-range {offset}-{end}")
+                    if resp.status_code in (401, 403):
+                        raise _Failed(f"auth {resp.status_code} {spec.url}")
+                    if resp.status_code not in (200, 206):
+                        raise httpx.HTTPStatusError(
+                            f"unexpected {resp.status_code} on byte-range fetch",
+                            request=resp.request, response=resp,
+                        )
+                    async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
+                        f.write(chunk)
+                        written += len(chunk)
+                        if self.progress_cb:
+                            self.progress_cb(spec, written, total_bytes)
+
+        partial.replace(target)
+        sha = _sha256(target)
+        (target.parent / (target.name + ".sha256")).write_text(
+            f"{sha}  {target.name}\n"
+        )
+        return FileResult(spec, "ok", sha, None, final_path=target)
 
     async def _download_cmems(self, spec: FileSpec) -> FileResult:
         import copernicusmarine

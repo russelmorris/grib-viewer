@@ -19,6 +19,9 @@ __pycache__/
 .vscode/
 .idea/
 
+# Local Claude Code state
+.claude/
+
 # OS
 .DS_Store
 Thumbs.db
@@ -28,3 +31,15 @@ tests/scratch/_out/
 
 # User screenshots dropped into project root
 screenshots/
+
+# Build / packaging artefacts (PyInstaller)
+build/
+dist/
+
+# Scratch & local logs
+tmp/
+
+# Local route data, downloads, and per-route weather caches (not for publication)
+preditcWind/
+*.nc
+*.gpx

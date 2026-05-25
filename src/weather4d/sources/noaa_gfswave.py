@@ -14,9 +14,13 @@ from .base import BBox, FileSpec, GribSource, RunTime, Variable, fmt_coord
 _FILTER_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfswave.pl"
 
 _VAR_MAP: dict[Variable, str] = {
-    Variable.HS: "HTSGW",
-    Variable.MWD: "MWDIR",
-    Variable.MWP: "MWPER",
+    Variable.HS: "HTSGW",      # significant height of combined wind+swell
+    # NOMADS' gfswave filter rejects MWDIR/MWPER with HTTP 500 — those are
+    # ECMWF GRIB conventions, not NCEP. The closest semantic match is the
+    # "primary wave" direction/period, which most mariner UIs treat as the
+    # mean wave direction/period.
+    Variable.MWD: "DIRPW",     # direction of primary wave
+    Variable.MWP: "PERPW",     # period   of primary wave
 }
 
 

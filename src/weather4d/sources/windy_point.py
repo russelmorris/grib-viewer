@@ -1,13 +1,9 @@
-"""Windy point-forecast source — URL builder + JWT helpers + per-waypoint fetcher.
+"""Windy point-forecast helpers — URL builder + response parser + NetCDF writer.
 
-Reverse-engineered from a live www.windy.com network capture on 2026-04-28.
-The node service obfuscates paths with base64url segment-by-segment; the
-query string is bundled into the 4th path segment (also base64url-encoded).
-See the design doc at
-docs/superpowers/specs/2026-04-28-weather4d-phase2.2-design.md for context.
-
-This module is pure-Python (no network) for the URL/parser layer; the network
-+ Camoufox auth lives in ``windy_session.py``.
+Pure-Python; no network. The actual fetching is done by the Chrome extension
+(see ``extension/`` and ``windy_extension_bridge.py``) which runs inside the
+user's logged-in www.windy.com tab and POSTs raw responses back. Python here
+just builds URLs (used by tests) and parses what the extension returns.
 """
 
 from __future__ import annotations
@@ -15,7 +11,6 @@ from __future__ import annotations
 import base64
 import json as _json
 import math as _math
-import time as _time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime as _datetime
@@ -189,6 +184,19 @@ def parse_point_forecast(raw: bytes | str | dict) -> PointForecast:
     if isinstance(gust, list) and len(gust) == n:
         variables["i10fg"] = [float(g) if g is not None else float("nan") for g in gust]
 
+    # Wave fields (only present when the model is one of Windy's wave models —
+    # `waves` = ECMWF-WAM, `gfsWaves` = NOAA Wavewatch III).
+    # Map to GRIB-style short names so downstream code reuses the wave path.
+    waves = data.get("waves")
+    if isinstance(waves, list) and len(waves) == n:
+        variables["swh"] = [float(w) if w is not None else float("nan") for w in waves]
+    waves_dir = data.get("wavesDir")
+    if isinstance(waves_dir, list) and len(waves_dir) == n:
+        variables["mwd"] = [float(d) if d is not None else float("nan") for d in waves_dir]
+    waves_period = data.get("wavesPeriod")
+    if isinstance(waves_period, list) and len(waves_period) == n:
+        variables["mwp"] = [float(p) if p is not None else float("nan") for p in waves_period]
+
     # Run time from header
     run_iso = header.get("refTime")
     if not run_iso:
@@ -256,40 +264,3 @@ def write_route_forecast_nc(
     ds.to_netcdf(out_path)
 
 
-def fetch_route_forecast(
-    *,
-    session,  # WindySession (lazy reference to avoid circular import)
-    waypoints: list[tuple[float, float]],
-    run: _datetime,
-    model_segment: str = "ecmwf",
-    version: str = "v2.9",
-    sleep_ms: int = 250,
-    max_waypoints: int = 200,
-) -> list[tuple[float, float, PointForecast]]:
-    """Fetch one PointForecast per (lat, lon) using the live session.
-
-    Sleeps ``sleep_ms`` between calls.  Refuses to run if ``len(waypoints) >
-    max_waypoints``.  Single retry on transient errors.
-    """
-    if len(waypoints) > max_waypoints:
-        raise ValueError(
-            f"refusing to fetch {len(waypoints)} waypoints (cap is {max_waypoints})"
-        )
-    if session.token2 is None:
-        raise RuntimeError("session has no token2 — call session.ensure_logged_in() first")
-
-    out: list[tuple[float, float, PointForecast]] = []
-    for i, (lat, lon) in enumerate(waypoints):
-        url = build_point_forecast_url(
-            lat=lat, lon=lon, model_segment=model_segment, version=version,
-            run=run, token2=session.token2,
-        )
-        try:
-            raw = session.fetch_json(url)
-        except Exception:
-            _time.sleep(2.0)
-            raw = session.fetch_json(url)
-        out.append((lat, lon, parse_point_forecast(raw)))
-        if i + 1 < len(waypoints):
-            _time.sleep(sleep_ms / 1000.0)
-    return out
